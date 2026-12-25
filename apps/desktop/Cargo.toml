@@ -18,3 +18,7 @@ desktop = ["dep:image", "dep:gpui", "dep:gpui_platform"]
 name = "grid_probe"
 path = "examples/grid_probe.rs"
 required-features = ["desktop"]
+
+[dev-dependencies]
+echovault-core = { path = "../../crates/core" }
+echovault-providers = { path = "../../crates/providers", features = ["fixtures"] }

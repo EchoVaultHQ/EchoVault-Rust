@@ -1133,10 +1133,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
-name = "echovault-desktop"
+name = "echovault-core"
 version = "0.1.0"
 dependencies = [
  "echovault-domain",
+ "echovault-providers",
+]
+
+[[package]]
+name = "echovault-desktop"
+version = "0.1.0"
+dependencies = [
+ "echovault-core",
+ "echovault-domain",
+ "echovault-providers",
  "gpui",
  "gpui_platform",
  "image",
@@ -1145,6 +1155,13 @@ dependencies = [
 [[package]]
 name = "echovault-domain"
 version = "0.1.0"
+
+[[package]]
+name = "echovault-providers"
+version = "0.1.0"
+dependencies = [
+ "echovault-domain",
+]
 
 [[package]]
 name = "either"

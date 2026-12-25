@@ -9,7 +9,11 @@ mod covers;
 #[path = "grid_probe/verify.rs"]
 mod verify;
 
+#[path = "grid_probe/simulation.rs"]
+mod simulation;
+
 struct Shell {
+    simulation: simulation::Simulation,
     covers: covers::Covers,
     used: std::collections::HashSet<usize>,
     library: Library,
@@ -44,6 +48,12 @@ impl Shell {
             return;
         }
         match key.key.as_str() {
+            "enter" => {
+                if let Some(id) = self.library.selected() {
+                    self.simulation.play(id);
+                }
+            }
+            "f8" => self.simulation.toggle(),
             "left" => self.library.step(-1),
             "right" => self.library.step(1),
             "up" => self.library.step(-columns),
@@ -284,12 +294,8 @@ impl Render for Shell {
                     .flex()
                     .justify_between()
                     .bg(rgb(0x242934))
-                    .child(title)
-                    .child(
-                        div()
-                            .text_color(muted)
-                            .child("Playback unavailable     0:00 / 0:00"),
-                    ),
+                    .child("Enter to simulate · F8 pause/resume")
+                    .child(div().text_color(muted).child(self.simulation.status())),
             )
     }
 }
@@ -318,6 +324,7 @@ fn main() {
                         verify::start(window, cx);
                     }
                     Shell {
+                        simulation: Default::default(),
                         covers: covers::Covers::default(),
                         used: Default::default(),
                         library: Library::default(),

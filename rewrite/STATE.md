@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P02 Windows feasibility verified with limitations. Local checkpoint “Exercise GPUI cover lifetime and window reflow”. Eight tests and locked offline build passed. No jobs.
+**Current step** — P03.3 blocked on Windows SDK. Local checkpoint “Checkpoint Rust playback actor and GPUI simulation pending SDK restoration”. Last fully executed Windows probe b775712. No Codex jobs.
 
-**Next action** — Read P03 and mark active. Keep Linux, GPU allocation and physical scale checks open in [P02 evidence](evidence/P02-gpui.md).
+**Next action** — Recheck Windows Kits Lib and KitsRoot10 before changes. If absent, approval required to restore Windows SDK x64. Run cargo test --locked --offline -p echovault-core, then all targets and GPUI simulation per [P03 evidence](evidence/P03-playback.md). P04 pending.
 
 ## Repository boundaries
 
@@ -26,7 +26,8 @@
 | P00 | Documented | Windows 313 tests passed, 8 suites blocked on Electron import, 100 passed only on mocked retry. Linux and hardware untested. |
 | P01 | Blocked | [Public SDK and terms review](evidence/P01-apple.md), no authorized native renderer on either OS. |
 | P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Windows image release requests verified. Linux and matched UI/performance still open. |
-| P03–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
+| P03 | Partial | [Playback contract](evidence/P03-playback.md). Five domain/provider tests passed. All targets type-checked. Core and GPUI simulation tests awaiting SDK. |
+| P04–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
 | P06–P09 | Pending | Queue, audio, migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |

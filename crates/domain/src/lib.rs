@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod playback;
+pub use playback::*;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Local,
@@ -32,6 +35,12 @@ pub struct Capabilities {
     pub stop: Capability,
     pub session_invalidation: Capability,
     pub lossless: Capability,
+    pub queue_hint: Capability,
+    pub gapless: Capability,
+    pub device_selection: Capability,
+    pub normalization: Capability,
+    pub equalizer: Capability,
+    pub exclusive: Capability,
 }
 
 impl Source {
@@ -99,6 +108,7 @@ mod tests {
             stop: Verified,
             session_invalidation: Verified,
             lossless: Simulated,
+            ..Default::default()
         };
         assert!(!apple.verified_subscription_transport());
         apple.lossless = Verified;
