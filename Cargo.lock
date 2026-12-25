@@ -1157,6 +1157,13 @@ name = "echovault-domain"
 version = "0.1.0"
 
 [[package]]
+name = "echovault-engine"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "echovault-providers"
 version = "0.1.0"
 dependencies = [

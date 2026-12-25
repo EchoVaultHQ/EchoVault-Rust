@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P03 verified for synthetic contract. Checkpoint “Verify mixed playback simulation with the restored x64 SDK”. Windows 19 tests and native example passed, no jobs.
+**Current step** — P04.2 blocked pending approval for pinned Windows engine. Local checkpoint “Implement and test native engine protocol v1 routing”. P03 verified at 86661c1. No jobs.
 
-**Next action** — Read P04 and mark active. Use [host SDK paths](evidence/P03-playback.md#sdk-recovery-on-633e443) plus README offline overrides before Cargo commands.
+**Next action** — After approval verify the [P04 binary](evidence/P04-engine.md) against the pinned manifest and implement Rust child supervision. Use [SDK paths](evidence/P03-playback.md#sdk-recovery-on-633e443) and README offline settings. No other downloads.
 
 ## Repository boundaries
 
@@ -27,7 +27,8 @@
 | P01 | Blocked | [Public SDK and terms review](evidence/P01-apple.md), no authorized native renderer on either OS. |
 | P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Windows image release requests verified. Linux and matched UI/performance still open. |
 | P03 | Verified for simulations | [Playback contract](evidence/P03-playback.md). Windows suite 19/19 plus native GPUI simulation. |
-| P04–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
+| P04 | Partial | [Six protocol tests passed](evidence/P04-engine.md). No native executable available. |
+| P05 | Pending | Apple playback evidence for each OS |
 | P06–P09 | Pending | Queue, audio, migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |
