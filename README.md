@@ -4,7 +4,7 @@ This is the independent repository for the Rust + GPUI rewrite of EchoVault. The
 
 ## Offline development
 
-Use an installed Rust 1.101.0 toolchain and the cached dependencies. Check installed toolchains first because rustup may auto-install a missing version even with Cargo offline. On this Windows host the verified installed toolchain is named stable. Use the process-local override below only while it matches the pin.
+Use an installed Rust 1.101.0 toolchain and the cached dependencies. Check installed toolchains first because rustup may auto-install a missing version even with Cargo offline. On this Windows host the verified installed toolchain is named stable. Use the process-local override below only while it matches the pin. On this Windows host set the [local SDK environment](rewrite/evidence/P03-playback.md#sdk-recovery-on-633e443) first.
 
 ```powershell
 $env:RUSTUP_AUTO_INSTALL = "0"

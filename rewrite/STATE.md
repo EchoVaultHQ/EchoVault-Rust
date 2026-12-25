@@ -1,12 +1,12 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P03.3 blocked on Windows SDK. Local checkpoint “Checkpoint Rust playback actor and GPUI simulation pending SDK restoration”. Last fully executed Windows probe b775712. No Codex jobs.
+**Current step** — P03 verified for synthetic contract. Checkpoint “Verify mixed playback simulation with the restored x64 SDK”. Windows 19 tests and native example passed, no jobs.
 
-**Next action** — Recheck Windows Kits Lib and KitsRoot10 before changes. If absent, approval required to restore Windows SDK x64. Run cargo test --locked --offline -p echovault-core, then all targets and GPUI simulation per [P03 evidence](evidence/P03-playback.md). P04 pending.
+**Next action** — Read P04 and mark active. Use [host SDK paths](evidence/P03-playback.md#sdk-recovery-on-633e443) plus README offline overrides before Cargo commands.
 
 ## Repository boundaries
 
-- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. No dependency downloads needed for SQLite. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. No other software approval. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
+- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. No dependency downloads needed for SQLite. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. Windows SDK x64 required components restored under target/windows-sdk-x64 with approval. No further software approved. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
 
 | Role | Location and revision |
 |---|---|
@@ -26,7 +26,7 @@
 | P00 | Documented | Windows 313 tests passed, 8 suites blocked on Electron import, 100 passed only on mocked retry. Linux and hardware untested. |
 | P01 | Blocked | [Public SDK and terms review](evidence/P01-apple.md), no authorized native renderer on either OS. |
 | P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Windows image release requests verified. Linux and matched UI/performance still open. |
-| P03 | Partial | [Playback contract](evidence/P03-playback.md). Five domain/provider tests passed. All targets type-checked. Core and GPUI simulation tests awaiting SDK. |
+| P03 | Verified for simulations | [Playback contract](evidence/P03-playback.md). Windows suite 19/19 plus native GPUI simulation. |
 | P04–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
 | P06–P09 | Pending | Queue, audio, migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |

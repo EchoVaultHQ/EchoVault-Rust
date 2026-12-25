@@ -17,6 +17,21 @@ fn advance(
         let width = f32::from(window.viewport_size().width);
         let live = shell.covers.entries().count();
         match frame {
+            1 | 8 | 32 => {
+                shell.simulation.play(if frame == 8 { 1 } else { 0 });
+            }
+            3 | 10 | 34 => {
+                let source = if frame == 10 { "Apple Music" } else { "Local" };
+                assert!(shell.simulation.status().contains(source));
+                shell.simulation.toggle();
+                assert!(shell.simulation.status().ends_with("Paused"));
+            }
+            4 | 11 | 35 => {
+                shell.simulation.toggle();
+                let status = shell.simulation.status();
+                assert!(status.ends_with("Playing"));
+                println!("{status}");
+            }
             5 => {
                 assert!((1..100).contains(&live));
                 println!(
