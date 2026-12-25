@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P04 Windows smoke verified, Linux untested. Local checkpoint “Supervise pinned engine and verify Windows playback handover”. No jobs.
+**Current step** — P05 contract verified with real gates blocked. Checkpoint “Model account-scoped Apple requests and unsupported native playback”. Five tests and Clippy passed. No jobs.
 
-**Next action** — Read P05 and mark active. Keep Apple support blocked until authorized evidence. Use P03 SDK paths plus offline overrides.
+**Next action** — Read P06, mark active and continue with synthetic Apple coverage. Use P03 SDK paths plus offline overrides.
 
 ## Repository boundaries
 
@@ -28,7 +28,7 @@
 | P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Windows image release requests verified. Linux and matched UI/performance still open. |
 | P03 | Verified for simulations | [Playback contract](evidence/P03-playback.md). Windows suite 19/19 plus native GPUI simulation. |
 | P04 | Windows verified | [Engine evidence](evidence/P04-engine.md). 28 workspace and 3 native tests passed. Linux untested. |
-| P05 | Pending | Apple playback evidence for each OS |
+| P05 | Blocked | [Five offline tests](evidence/P05-apple.md). Real auth, catalog and native renderer unavailable on Windows and Linux. |
 | P06–P09 | Pending | Queue, audio, migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |
