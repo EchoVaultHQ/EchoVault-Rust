@@ -1,12 +1,12 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P01 report complete, product gate blocked on both OS. P00 verified 3656269. No jobs.
+**Current step** — P02.3 partial. Local checkpoint “Build Rust workspace and isolate GPUI probe from EchoVault parity model”. P01 968b1f0, P00 3656269. Windows offline build and six tests passed. No jobs.
 
-**Next action** — Read P02 and mark active. Carry [P01](evidence/P01-apple.md) capability states into offline Rust tests.
+**Next action** — Resume [P02](evidence/P02-gpui.md) at apps/desktop/examples/grid_probe.rs. Verify generated cover texture release and resize at multiple scales, then native Linux when available. Keep the product UI identical to 2.x. No exact scrolling physics requirement.
 
 ## Repository boundaries
 
-- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. No dependency downloads needed for SQLite. No other software approval.
+- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. No dependency downloads needed for SQLite. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. No other software approval. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
 
 | Role | Location and revision |
 |---|---|
@@ -25,7 +25,8 @@
 |---|---|---|
 | P00 | Documented | Windows 313 tests passed, 8 suites blocked on Electron import, 100 passed only on mocked retry. Linux and hardware untested. |
 | P01 | Blocked | [Public SDK and terms review](evidence/P01-apple.md), no authorized native renderer on either OS. |
-| P02–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
+| P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Linux, texture release and matched UI/performance still open. |
+| P03–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
 | P06–P09 | Pending | Queue, audio, migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |

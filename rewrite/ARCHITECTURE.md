@@ -6,6 +6,8 @@ This is the target design for the standalone EchoVaultHQ/EchoVault-rust reposito
 
 ## 1. Product contract
 
+Replicate the pinned 2.x UI and UX one-to-one. Preserve screen composition, styling, density, typography, icons, navigation, defaults, controls, shortcuts, feedback, transitions and workflows across window sizes, themes and locales. Compare equivalent states using generated data before accepting each surface. Keep engineering probes separate from product UI. Match or improve responsiveness, smoothness and resource use. Exact scroll physics and frame timings are outside the replication requirement. Write all first-party code, including tests and tooling, in Rust.
+
 A listener can search for an album, choose a local or Apple Music edition, queue both kinds of track, switch windows, pause with a hardware key, and see the same position and source everywhere. A network failure must leave local playback available. A local import must leave the UI responsive. Only one owner advances the queue.
 
 - Write first-party desktop UI, application logic, adapters and storage in Rust. GPUI owns windows. No Electron or browser dependency in the target playback path. Read 2.x behavior from the pinned EchoVault repository without modifying its checkout.

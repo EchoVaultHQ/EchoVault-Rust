@@ -19,6 +19,6 @@ Pinned Git show/grep traced appleClient.js catalog versus personalized requests,
 
 ## Contract and retry
 
-For Local and AppleMusic report each capability independently as Unavailable(reason), Simulated or Verified. Include catalog, authorization, playback, pause, seek, stop, session invalidation and lossless. Default unknowns to Unavailable(Unverified). MissingRenderer for local without engine, UnsupportedPlatform for Apple native here. Simulated never satisfies a verified check. Expiry or revocation must invalidate old session events without disabling local playback.
+For Local and AppleMusic report each capability independently as Unavailable(reason), Simulated or Verified. Include catalog, authorization, playback, pause, seek, stop, session invalidation and lossless. Use Unknown until evaluated, distinct from a known failure. MissingRenderer for local without engine, UnsupportedPlatform for Apple native here. Simulated never satisfies a verified check. Expiry or revocation must invalidate old session events without disabling local playback.
 
 Reopen per OS when Apple supplies documented native access, distribution rights and authorized test access. Record runtime version and size. On clean independent hosts without companion apps verify fresh sign-in, expiry, revocation, logout, account and storefront change, offline recovery, full-track ALAC diagnostics, sink and processing, controls and mixed transitions both ways. Keep Hi-Res and bit-perfect separate. Until then shared Rust work and synthetic tests may proceed. Release remains blocked.
