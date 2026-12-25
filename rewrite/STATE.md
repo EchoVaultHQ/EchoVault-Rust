@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P00 complete with limitations. Local checkpoint subject “Record pinned Electron parity, toolchain and focused baseline”. No jobs. Disposable export removed, existing test tools preserved.
+**Current step** — P01 report complete, product gate blocked on both OS. P00 verified 3656269. No jobs.
 
-**Next action** — Read P01 and architecture §6, mark provider feasibility active. See [inventory](evidence/P00-parity.md) and [baseline](evidence/P00-baseline.md).
+**Next action** — Read P02 and mark active. Carry [P01](evidence/P01-apple.md) capability states into offline Rust tests.
 
 ## Repository boundaries
 
@@ -24,7 +24,8 @@
 | Step | Status | Evidence required |
 |---|---|---|
 | P00 | Documented | Windows 313 tests passed, 8 suites blocked on Electron import, 100 passed only on mocked retry. Linux and hardware untested. |
-| P01–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
+| P01 | Blocked | [Public SDK and terms review](evidence/P01-apple.md), no authorized native renderer on either OS. |
+| P02–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
 | P06–P09 | Pending | Queue, audio, migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |
