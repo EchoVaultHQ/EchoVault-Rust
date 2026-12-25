@@ -1,12 +1,12 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P04.2 blocked pending approval for pinned Windows engine. Local checkpoint “Implement and test native engine protocol v1 routing”. P03 verified at 86661c1. No jobs.
+**Current step** — P04 Windows smoke verified, Linux untested. Local checkpoint “Supervise pinned engine and verify Windows playback handover”. No jobs.
 
-**Next action** — After approval verify the [P04 binary](evidence/P04-engine.md) against the pinned manifest and implement Rust child supervision. Use [SDK paths](evidence/P03-playback.md#sdk-recovery-on-633e443) and README offline settings. No other downloads.
+**Next action** — Read P05 and mark active. Keep Apple support blocked until authorized evidence. Use P03 SDK paths plus offline overrides.
 
 ## Repository boundaries
 
-- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. No dependency downloads needed for SQLite. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. Windows SDK x64 required components restored under target/windows-sdk-x64 with approval. No further software approved. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
+- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. No dependency downloads needed for SQLite. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. Windows SDK x64 required components restored under target/windows-sdk-x64 with approval. User approved Windows x64 engine 0.1.0-beta.2 only, verified in target/engine. No further software approved. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
 
 | Role | Location and revision |
 |---|---|
@@ -27,7 +27,7 @@
 | P01 | Blocked | [Public SDK and terms review](evidence/P01-apple.md), no authorized native renderer on either OS. |
 | P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Windows image release requests verified. Linux and matched UI/performance still open. |
 | P03 | Verified for simulations | [Playback contract](evidence/P03-playback.md). Windows suite 19/19 plus native GPUI simulation. |
-| P04 | Partial | [Six protocol tests passed](evidence/P04-engine.md). No native executable available. |
+| P04 | Windows verified | [Engine evidence](evidence/P04-engine.md). 28 workspace and 3 native tests passed. Linux untested. |
 | P05 | Pending | Apple playback evidence for each OS |
 | P06–P09 | Pending | Queue, audio, migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |

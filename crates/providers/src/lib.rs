@@ -64,6 +64,10 @@ pub enum Operation {
 
 pub trait Transport {
     fn capabilities(&self) -> Capabilities;
+    /// Nonblocking on the playback worker. Push-based adapters may use the inbox instead.
+    fn poll_event(&mut self) -> Option<(Session, Event)> {
+        None
+    }
     fn start(&mut self, request: Start) -> Result<(), PlaybackError>;
     fn control(&mut self, session: Session, op: Operation) -> Result<(), PlaybackError>;
     /// Success confirms cancellation of preparation and release of output.

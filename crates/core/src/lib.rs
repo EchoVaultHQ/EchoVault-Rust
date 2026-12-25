@@ -117,6 +117,15 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
             };
             self.process(command);
         }
+        for _ in 0..32 {
+            let Some((source, _)) = self.output else {
+                break;
+            };
+            let Some((session, event)) = self.renderer(source).poll_event() else {
+                break;
+            };
+            self.process(Command::Report(session, event));
+        }
     }
 
     fn process(&mut self, command: Command) {
@@ -229,6 +238,7 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
         };
         match self.renderer(provider).start(request) {
             Ok(()) => {
+                self.state.capabilities = self.renderer(provider).capabilities();
                 self.output = Some((provider, session));
                 self.state.session = Some(session);
                 self.state.phase = Phase::Resolving;

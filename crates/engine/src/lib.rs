@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 //! Single-child protocol state. Discard the entire instance when the child exits.
+pub mod process;
+
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -10,6 +12,9 @@ const MAX_PENDING: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
+    MissingBinary,
+    Integrity,
+    Io,
     Malformed,
     Incompatible,
     NotReady,
@@ -251,3 +256,4 @@ impl Protocol {
 
 #[cfg(test)]
 mod tests;
+pub mod transport;
