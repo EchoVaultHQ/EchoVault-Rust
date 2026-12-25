@@ -1,10 +1,12 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P00 ready, not started. The transfer is documentation only. No active jobs, Rust workspace, baseline report or verified implementation.
+**Current step** — P00 complete with limitations. Local checkpoint subject “Record pinned Electron parity, toolchain and focused baseline”. No jobs. Disposable export removed, existing test tools preserved.
 
-**Next action in the new chat** — In the existing `EchoVault-rust` checkout, follow the [resume protocol](PLAN.md#resume-protocol). Mark P00.1 active here. Create `rewrite/evidence/P00-parity.md` and begin with the player, engine and Apple handlers in the pinned Electron source. Map the remaining handlers and renderer features as specified in [P00](PLAN.md#p00--baseline-and-toolchain). The first pass is read-only source inspection and needs no install.
+**Next action** — Read P01 and architecture §6, mark provider feasibility active. See [inventory](evidence/P00-parity.md) and [baseline](evidence/P00-baseline.md).
 
 ## Repository boundaries
+
+- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. No dependency downloads needed for SQLite. No other software approval.
 
 | Role | Location and revision |
 |---|---|
@@ -21,7 +23,7 @@
 
 | Step | Status | Evidence required |
 |---|---|---|
-| P00 | Ready | Feature inventory, toolchain discovery, test results or specific limitations |
+| P00 | Documented | Windows 313 tests passed, 8 suites blocked on Electron import, 100 passed only on mocked retry. Linux and hardware untested. |
 | P01–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
 | P06–P09 | Pending | Queue, audio, migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
