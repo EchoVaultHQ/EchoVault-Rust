@@ -4,7 +4,14 @@ use echovault_desktop::fixture::{Library, PANEL_WIDTH, album};
 use echovault_domain::Source;
 use gpui::{prelude::*, *};
 
+#[path = "grid_probe/covers.rs"]
+mod covers;
+#[path = "grid_probe/verify.rs"]
+mod verify;
+
 struct Shell {
+    covers: covers::Covers,
+    used: std::collections::HashSet<usize>,
     library: Library,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
@@ -62,12 +69,17 @@ impl Shell {
         cx.notify();
     }
 
-    fn tile(&self, index: usize, id: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn tile(
+        &mut self,
+        side: u32,
+        index: usize,
+        id: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let (title, source) = album(id);
         let active = self.library.selected() == Some(id);
-        let color = [
-            0x364d70, 0x924e38, 0x3e6461, 0x694d70, 0x885f32, 0x485480, 0x4c6240,
-        ][id % 7];
+        self.used.insert(id);
+        let cover = self.covers.get(id, side);
         div()
             .id(index)
             .flex_1()
@@ -83,23 +95,7 @@ impl Shell {
                 this.library.select(index);
                 cx.notify();
             }))
-            .child(
-                div()
-                    .rounded_md()
-                    .h(px(100.))
-                    .bg(rgb(color))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children((0..15).map(|i| {
-                        div()
-                            .mx(px(2.))
-                            .w(px(4.))
-                            .rounded_full()
-                            .h(px(9. + ((id * 37 + i * 17 + i * i * 3) % 63) as f32))
-                            .bg(rgba(0xffffffe0))
-                    })),
-            )
+            .child(img(cover).size(px(100.)).rounded_md())
             .child(div().mt_2().truncate().child(title))
             .child(
                 div()
@@ -119,6 +115,14 @@ impl Render for Shell {
             self.columns = grid.columns;
             self.reveal(window);
         }
+        let side = covers::pixel_size(window.scale_factor());
+        self.used.clear();
+        cx.on_next_frame(window, move |this, window, _| {
+            this.covers.retain(
+                |id, pixels| this.used.contains(&id) && pixels == side,
+                window,
+            );
+        });
         let current = self.library.selected().map(album);
         let title = current
             .as_ref()
@@ -206,10 +210,15 @@ impl Render for Shell {
                                             move |this, range: std::ops::Range<usize>, _, cx| {
                                                 range
                                                     .map(|row| {
-                                                        let cards = this
+                                                        let visible = this
                                                             .library
                                                             .visible(row..row + 1, grid)
-                                                            .map(|(i, id)| this.tile(i, id, cx))
+                                                            .collect::<Vec<_>>();
+                                                        let cards = visible
+                                                            .into_iter()
+                                                            .map(|(i, id)| {
+                                                                this.tile(side, i, id, cx)
+                                                            })
                                                             .collect::<Vec<_>>();
                                                         let missing = grid.columns - cards.len();
                                                         div()
@@ -305,7 +314,12 @@ fn main() {
                 cx.new(|cx| {
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
+                    if std::env::args().any(|s| s == "--verify") {
+                        verify::start(window, cx);
+                    }
                     Shell {
+                        covers: covers::Covers::default(),
+                        used: Default::default(),
                         library: Library::default(),
                         scroll: UniformListScrollHandle::new(),
                         focus,

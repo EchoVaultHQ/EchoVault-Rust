@@ -1139,6 +1139,7 @@ dependencies = [
  "echovault-domain",
  "gpui",
  "gpui_platform",
+ "image",
 ]
 
 [[package]]

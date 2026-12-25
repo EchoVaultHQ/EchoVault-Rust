@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P02.3 partial. Local checkpoint “Build Rust workspace and isolate GPUI probe from EchoVault parity model”. P01 968b1f0, P00 3656269. Windows offline build and six tests passed. No jobs.
+**Current step** — P02 Windows feasibility verified with limitations. Local checkpoint “Exercise GPUI cover lifetime and window reflow”. Eight tests and locked offline build passed. No jobs.
 
-**Next action** — Resume [P02](evidence/P02-gpui.md) at apps/desktop/examples/grid_probe.rs. Verify generated cover texture release and resize at multiple scales, then native Linux when available. Keep the product UI identical to 2.x. No exact scrolling physics requirement.
+**Next action** — Read P03 and mark active. Keep Linux, GPU allocation and physical scale checks open in [P02 evidence](evidence/P02-gpui.md).
 
 ## Repository boundaries
 
@@ -14,7 +14,7 @@
 | Read-only reference | Sibling `../EchoVault`, version 2.10.11-beta at `cbc6a4c9d99c707e72f3c81298f46ade6ca03635` |
 | Planning provenance | Adapted from EchoVault planning commit `179fd14`. The old branch and its checkpoint have no authority over this checkout. |
 
-- No push unless the user asks. No dependency installation without explicit approval, even in temporary directories. No automatic downloads or toolchain upgrades.
+- Never push to main. No other push unless explicitly requested. No dependency installation without explicit approval, even in temporary directories. No automatic downloads or toolchain upgrades.
 - Codex owns all work and verification. Follow [PLAN.md](PLAN.md) in order. [ARCHITECTURE.md](ARCHITECTURE.md) describes the target. Keep Apple Music and local playback together.
 - Windows Git fallback is `C:\Program Files\Git\cmd\git.exe`. An empty remote can show a missing upstream until publication. No push or upstream repair is needed.
 - Before this handoff the earlier session probed tools and ran a temporary, reduced npm install with scripts disabled under `%TEMP%\echovault-p00-cbc6a4c`. It ended with 215 packages added outside both checkouts. The exported manifest was modified there. Do not treat that copy as the reference or its dependencies as a tested baseline. No Vitest or application tests ran.
@@ -25,7 +25,7 @@
 |---|---|---|
 | P00 | Documented | Windows 313 tests passed, 8 suites blocked on Electron import, 100 passed only on mocked retry. Linux and hardware untested. |
 | P01 | Blocked | [Public SDK and terms review](evidence/P01-apple.md), no authorized native renderer on either OS. |
-| P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Linux, texture release and matched UI/performance still open. |
+| P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Windows image release requests verified. Linux and matched UI/performance still open. |
 | P03–P05 | Pending | Provider feasibility, GPUI and playback evidence for each OS |
 | P06–P09 | Pending | Queue, audio, migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
