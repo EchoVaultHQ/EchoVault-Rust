@@ -36,3 +36,11 @@ Engine alpha.4 and runtime-only download are stale. engineManifest.js pins 0.1.0
 Forge still targets ACS-lessgo with prerelease false. updateCheck.js:41 strips suffixes and checks latest, so beta to identical stable is missed. Unit CI remains Ubuntu only, e2e contains only .gitkeep. Castlabs VMP signing does not establish installer signing. Treat accessibility, metadata coverage, documentation cleanup and tray behavior as unaudited until independently tested.
 
 Pinned PowerShell source check (Git show for each imported module). Compare-Object on registration imports and table keys matched 18/18. Literal ipcMain.handle/on names matched ipcRenderer.invoke/send 114/114. This checks wiring names only. The 18 ipcRenderer.on subscriptions are library (scan-result, changed, folder-warnings, scan-progress), enhance (progress, done, error, job, state, batch-done, download-progress), tray (control), update (available), engine (event, state), cli (install-log), loudness (progress) and apple (auth-state).
+
+## P10 Windows fixture checkpoint
+
+Run cargo build --offline --locked -p echovault-desktop --features snapshots and target/debug/echovault.exe --fixture --verify. GPUI at scale 1.5, generated covers, generated PCM silence, pinned engine. The Rust test drives view actions, checks search membership and queue state after mini mode, and waits for a confirmed playback position. Images are GPUI scene thumbnails. Playback time varies. No real profile, account or library.
+
+[Home](P10/1.png) · [Library](P10/14.png) · [Search](P10/34.png) · [Settings](P10/62.png) · [Songs](P10/73.png) · [Queue](P10/80.png) · [Immersive](P10/92.png) · [Mini](P10/99.png)
+
+Navigation also reaches artists, artist detail, album, Apple unavailable, profile, liked songs and media. The pinned HomePage facts and SideNav routes supersede the older home.png in the sibling. The local folder picker and --folder use a disposable index. The current visible search filters in memory. Full indexed UI integration, multi-folder persistence, cover decoding, waveform and slider dragging, settings categories, profile editing, dynamic album theme, panel resizing, lyrics, complete keyboard traversal and Japanese text, native Apple discovery and matched visual/interaction regression checks remain open. No pixel parity claim.

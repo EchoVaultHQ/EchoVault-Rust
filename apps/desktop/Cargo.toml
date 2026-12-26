@@ -12,6 +12,7 @@ gpui = { version = "=0.3.0", optional = true }
 gpui_platform = { version = "=0.3.0", optional = true, features = ["wayland", "x11"] }
 
 [features]
+snapshots = ["desktop", "gpui_platform/test-support", "image/png"]
 desktop = ["dep:image", "dep:gpui", "dep:gpui_platform"]
 
 [[example]]
@@ -19,6 +20,28 @@ name = "grid_probe"
 path = "examples/grid_probe.rs"
 required-features = ["desktop"]
 
+[[bin]]
+name="echovault"
+path="src/main.rs"
+required-features=["desktop"]
+
+[dependencies.echovault-engine]
+path="../../crates/engine"
+[dependencies.echovault-apple-music]
+path="../../crates/apple-music"
+[dependencies.echovault-storage]
+path="../../crates/storage"
+[dependencies.tempfile]
+version="3"
+[dependencies.jiff]
+version="0.2"
+[dependencies.serde_json]
+version="1"
+[dependencies.echovault-core]
+path="../../crates/core"
+[dependencies.echovault-providers]
+path="../../crates/providers"
+
 [dev-dependencies]
-echovault-core = { path = "../../crates/core" }
+
 echovault-providers = { path = "../../crates/providers", features = ["fixtures"] }

@@ -1,0 +1,556 @@
+#![forbid(unsafe_code)]
+mod runtime;
+mod surfaces;
+use echovault_core::{Command, Phase};
+use echovault_desktop::{Layout, Panel};
+use echovault_providers::Operation;
+use gpui::{prelude::*, *};
+use runtime::Runtime;
+use std::{sync::Arc, time::Duration};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Home,
+    Songs,
+    Library,
+    Artists,
+    Artist(usize),
+    Album(usize),
+    Search,
+    Apple,
+    Enhance,
+    Media,
+    Liked,
+    Settings,
+    Profile,
+    Immersive,
+}
+#[derive(Clone, Copy)]
+enum Intent {
+    Go(Page),
+    Back,
+    Forward,
+    Play(usize),
+    Toggle,
+    Next,
+    Previous,
+    Panel(Panel),
+    Theme,
+    Locale,
+    Menu(usize),
+    Queue(usize),
+    Like(usize),
+    Mini,
+    Volume(u16),
+    Seek(u64),
+}
+struct Shell {
+    player: Runtime,
+    focus: FocusHandle,
+    page: Page,
+    back: Vec<Page>,
+    forward: Vec<Page>,
+    query: String,
+    layout: Layout,
+    light: bool,
+    ja: bool,
+    mini: bool,
+    scanning: bool,
+    menu: Option<usize>,
+    likes: Vec<usize>,
+    art: Vec<Arc<RenderImage>>,
+}
+fn row() -> Div {
+    div().flex().items_center()
+}
+fn col() -> Div {
+    div().flex().flex_col()
+}
+fn art(seed: usize) -> Arc<RenderImage> {
+    let colors = [
+        [32, 88, 112],
+        [186, 88, 49],
+        [178, 148, 97],
+        [58, 47, 90],
+        [150, 69, 81],
+        [47, 97, 75],
+    ];
+    let c = colors[seed % 6];
+    let pixels = image::RgbaImage::from_fn(320, 320, |x, y| {
+        let u = x as f32 / 320.;
+        let v = y as f32 / 320.;
+        let sun = ((u - 0.33 - (seed % 3) as f32 * 0.14).hypot(v - 0.34)) < 0.155;
+        let mut light = 1.6 - v;
+        for layer in 0..5 {
+            let n = (layer + seed * 5) as f32;
+            if v > 0.48
+                + 0.09 * layer as f32
+                + 0.1 * (u * 5. + n).sin()
+                + 0.035 * (u * 14. + n * 2.).cos()
+            {
+                light = 0.83 - layer as f32 * 0.17;
+            }
+        }
+        let grain = ((x * 977 + y * 223 + x * y * 173) % 31) as f32 - 15.;
+        let channel = |i: usize| {
+            ((if sun && light > 0.84 {
+                [255., 225., 173.][i]
+            } else {
+                c[i] as f32 * light + 7.
+            }) + grain) as u8
+        };
+        image::Rgba([channel(2), channel(1), channel(0), 255])
+    });
+    Arc::new(RenderImage::new([image::Frame::new(pixels)]))
+}
+impl Shell {
+    fn tr(&self, en: &'static str, ja: &'static str) -> &'static str {
+        if self.ja { ja } else { en }
+    }
+    fn color(&self, index: usize) -> Rgba {
+        rgb(if self.light {
+            [0xf6f3ee, 0xefebe4, 0xffffff, 0xddd7cc, 0x1c1a17, 0x5c574f]
+        } else {
+            [0, 0x0a0a0a, 0x141414, 0x232323, 0xededed, 0xa0a0a0]
+        }[index])
+    }
+    fn heading(&self, s: impl Into<SharedString>, size: f32) -> Div {
+        div()
+            .font_family(if self.ja { "Yu Gothic UI" } else { "Georgia" })
+            .text_size(px(size))
+            .line_height(px(size * 1.1))
+            .truncate()
+            .child(s.into())
+    }
+    fn card(&self) -> Div {
+        col()
+            .border_1()
+            .border_color(self.color(3))
+            .rounded(px(16.))
+            .bg(self.color(1))
+    }
+    fn note(&self, s: impl Into<SharedString>) -> Div {
+        div()
+            .text_color(self.color(5))
+            .text_size(px(13.))
+            .truncate()
+            .child(s.into())
+    }
+    fn cover(&self, index: usize, side: f32) -> impl IntoElement + use<> {
+        img(self.art[index % self.art.len()].clone())
+            .size(px(side))
+            .rounded(px((side / 10.).min(16.)))
+            .flex_none()
+    }
+    fn button(
+        &self,
+        id: impl Into<ElementId>,
+        action: Intent,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let over = self.color(3);
+        row()
+            .id(id)
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .hover(move |s| s.bg(over))
+            .on_click(cx.listener(move |this, _, win, cx| {
+                this.act(action, win);
+                cx.notify();
+            }))
+    }
+    fn icon(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        a: Intent,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        self.button(id, a, cx)
+            .size(px(36.))
+            .font_family("Segoe MDL2 Assets")
+            .text_size(px(17.))
+            .child(label)
+    }
+    fn act(&mut self, a: Intent, w: &mut Window) {
+        use Intent::*;
+        self.menu = None;
+        match a {
+            Go(p) => {
+                if self.page != p {
+                    self.back.push(self.page);
+                    self.forward.clear();
+                    self.page = p;
+                }
+            }
+            Back => {
+                if let Some(p) = self.back.pop() {
+                    self.forward.push(self.page);
+                    self.page = p;
+                }
+            }
+            Forward => {
+                if let Some(p) = self.forward.pop() {
+                    self.back.push(self.page);
+                    self.page = p;
+                }
+            }
+            Play(i) => {
+                let entry = self.player.entry(i);
+                self.player.send(Command::Play(entry));
+            }
+            Queue(i) => {
+                let entry = self.player.entry(i);
+                self.player.send(Command::Enqueue(entry));
+            }
+            Toggle => match self.player.view.latest().phase {
+                Phase::Playing => self.player.send(Command::Control(Operation::Pause)),
+                Phase::Paused => self.player.send(Command::Control(Operation::Resume)),
+                Phase::Failed(_) => self.player.send(Command::Recover),
+                Phase::Stopped if !self.player.songs.is_empty() => self.act(Play(0), w),
+                _ => {}
+            },
+            Next => self.player.send(Command::Next),
+            Previous => self.player.send(Command::Previous),
+            Volume(v) => self.player.send(Command::Volume(v)),
+            Seek(t) => self
+                .player
+                .send(Command::Control(Operation::Seek(Duration::from_millis(t)))),
+            Panel(p) => self.layout.toggle(p),
+            Theme => self.light = !self.light,
+            Locale => self.ja = !self.ja,
+            Menu(i) => self.menu = Some(i),
+            Like(i) => {
+                if self.likes.contains(&i) {
+                    self.likes.retain(|&n| n != i)
+                } else {
+                    self.likes.push(i)
+                }
+            }
+            Mini => {
+                self.mini = !self.mini;
+                w.resize(if self.mini {
+                    size(px(420.), px(108.))
+                } else {
+                    size(px(1140.), px(740.))
+                });
+            }
+        }
+    }
+    fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        let a = match k.key.as_str() {
+            "k" if k.modifiers.control || k.modifiers.platform => Intent::Go(Page::Search),
+            "left" if k.modifiers.alt => Intent::Back,
+            "right" if k.modifiers.alt => Intent::Forward,
+            "escape" if self.menu.is_some() => {
+                self.menu = None;
+                cx.notify();
+                return;
+            }
+            "escape" if self.mini => Intent::Mini,
+            "escape" if self.layout.panel.is_some() => Intent::Panel(self.layout.panel.unwrap()),
+            "escape" => Intent::Back,
+            "f8" => Intent::Toggle,
+            _ if self.page == Page::Search => {
+                if k.key == "backspace" {
+                    self.query.pop();
+                } else if k.key == "enter" {
+                    if let Some(i) = self.filtered().first() {
+                        self.act(Intent::Play(*i), w);
+                    }
+                } else if let Some(c) = &k.key_char
+                    && !k.modifiers.control
+                    && self.query.len() < 128
+                {
+                    self.query.push_str(c);
+                }
+                cx.notify();
+                return;
+            }
+            "space" => Intent::Toggle,
+            "right" => Intent::Next,
+            "left" => Intent::Previous,
+            _ => return,
+        };
+        self.act(a, w);
+        cx.notify();
+    }
+    fn top(&self, cx: &mut Context<Self>) -> Div {
+        let value = if self.page == Page::Search {
+            format!("{}│", self.query)
+        } else {
+            self.tr("Search...", "検索...").into()
+        };
+        row()
+            .h(px(58.))
+            .px_3()
+            .gap_1()
+            .flex_none()
+            .child(self.icon("back", "", Intent::Back, cx))
+            .child(self.icon("forward", "", Intent::Forward, cx))
+            .child(div().flex_1())
+            .child(
+                self.button("search", Intent::Go(Page::Search), cx)
+                    .w(relative(0.42))
+                    .max_w(px(520.))
+                    .h(px(40.))
+                    .bg(self.color(2))
+                    .border_1()
+                    .border_color(self.color(3))
+                    .px_4()
+                    .gap_3()
+                    .child(div().font_family("Segoe MDL2 Assets").child("\u{e721}"))
+                    .child(div().flex_1().truncate().child(value))
+                    .child(self.note("Ctrl K")),
+            )
+            .child(div().flex_1())
+            .child(self.icon("profile", "", Intent::Go(Page::Profile), cx))
+            .child(self.icon("theme", "", Intent::Theme, cx))
+            .child(self.icon("settings", "", Intent::Go(Page::Settings), cx))
+    }
+    fn rail(&self, cx: &mut Context<Self>) -> Div {
+        use Page::*;
+        let mut rail = self
+            .card()
+            .w(px(64.))
+            .rounded(px(32.))
+            .items_center()
+            .py_2()
+            .gap_1()
+            .flex_none();
+        for (id, page, label) in [
+            ("home", Home, ""),
+            ("songs", Songs, ""),
+            ("library", Library, ""),
+            ("artists", Artists, ""),
+            ("apple", Apple, ""),
+            ("enhance", Enhance, ""),
+            ("media", Media, ""),
+            ("liked", Liked, ""),
+        ] {
+            rail = rail.child(
+                self.icon(id, label, Intent::Go(page), cx)
+                    .size(px(44.))
+                    .when(self.page == page, |b| b.bg(self.color(3)))
+                    .when(page == Liked, |b| {
+                        b.mt_2()
+                            .rounded(px(10.))
+                            .bg(rgb(0xc34071))
+                            .text_color(rgb(0xffffff))
+                    }),
+            );
+        }
+        rail.child(div().flex_1())
+            .child(self.icon("queue", "", Intent::Panel(Panel::Queue), cx))
+    }
+}
+impl Render for Shell {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = f32::from(w.viewport_size().width);
+        let root = col()
+            .size_full()
+            .bg(self.color(0))
+            .text_color(self.color(4))
+            .font_family("Segoe UI")
+            .text_size(px(14.))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key));
+        if self.mini {
+            return root.child(self.player_bar(width, cx));
+        }
+        if self.page == Page::Immersive {
+            let mut body = row().flex_1().justify_center().gap_8();
+            if let Some(i) = self.player.current() {
+                let song = &self.player.songs[i];
+                body = body
+                    .child(
+                        col()
+                            .gap_2()
+                            .child(self.cover(i, (width * 0.36).min(410.)))
+                            .child(self.heading(song.title.clone(), 36.))
+                            .child(self.note(song.artist.clone())),
+                    )
+                    .child(self.note(self.tr("No lyrics available", "歌詞がありません")));
+            }
+            return root
+                .child(
+                    self.button("close-full", Intent::Back, cx)
+                        .size(px(40.))
+                        .child("⌄"),
+                )
+                .child(body)
+                .child(self.player_bar(width, cx));
+        }
+        let mut middle = row()
+            .items_start()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .px_2()
+            .child(self.rail(cx).h_full());
+        let panel_width = self.layout.tracks(width as u32).panel_column;
+        middle = middle.child(
+            self.card()
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .child(self.content(width - 88. - panel_width as f32, cx)),
+        );
+        if let Some(panel) = self.layout.panel {
+            middle = middle.child(
+                self.panel(panel, cx)
+                    .when(panel_width == 0, |p| p.absolute().right_2().top_0()),
+            );
+        }
+        if let Some(i) = self.menu {
+            middle = middle.child(
+                self.card()
+                    .absolute()
+                    .right_6()
+                    .top_8()
+                    .p_3()
+                    .w(px(208.))
+                    .gap_2()
+                    .child(
+                        self.button("queue-entry", Intent::Queue(i), cx)
+                            .h(px(38.))
+                            .child(self.tr("Add to queue", "キューに追加")),
+                    )
+                    .child(
+                        self.button("like-entry", Intent::Like(i), cx)
+                            .h(px(38.))
+                            .child(self.tr("Liked Songs", "お気に入り")),
+                    )
+                    .child(
+                        self.button("show-album", Intent::Go(Page::Album(i)), cx)
+                            .h(px(38.))
+                            .child(self.tr("Go to album", "アルバムへ")),
+                    ),
+            );
+        }
+        root.child(self.top(cx))
+            .child(middle.relative())
+            .child(self.player_bar(width, cx))
+    }
+}
+fn main() -> echovault_storage::Result<()> {
+    let fixture = std::env::args().any(|s| s == "--fixture");
+    let folder = std::env::args_os()
+        .skip_while(|s| s != "--folder")
+        .nth(1)
+        .map(Into::into);
+    let player = Runtime::new(fixture, folder)?;
+    gpui_platform::application().run(move |cx: &mut App| {
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit()
+            }
+        })
+        .detach();
+        let bounds = Bounds::centered(None, size(px(1140.), px(740.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            move |window, cx| {
+                window.set_window_title(if fixture {
+                    "EchoVault · Fixture"
+                } else {
+                    "EchoVault"
+                });
+                cx.new(move |cx| {
+                    let focus = cx.focus_handle();
+                    focus.focus(window, cx);
+                    if fixture && std::env::args().any(|a| a == "--verify") {
+                        verify(0, window, cx);
+                    }
+                    cx.spawn(async move |this, cx| {
+                        let mut revision = 0;
+                        loop {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(80))
+                                .await;
+                            if this
+                                .update(cx, |s: &mut Shell, cx| {
+                                    let current = s.player.view.latest().revision;
+                                    if current != revision {
+                                        revision = current;
+                                        cx.notify();
+                                    }
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                    Shell {
+                        player,
+                        focus,
+                        page: Page::Home,
+                        back: vec![],
+                        forward: vec![],
+                        query: String::new(),
+                        layout: Layout::default(),
+                        light: false,
+                        ja: false,
+                        mini: false,
+                        scanning: false,
+                        menu: None,
+                        likes: vec![],
+                        art: (0..12).map(art).collect(),
+                    }
+                })
+            },
+        )
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+    Ok(())
+}
+
+fn verify(frame: usize, window: &mut Window, cx: &mut Context<Shell>) {
+    cx.on_next_frame(window,move|s,w,cx|{
+ use Intent::*;
+ use Page::*;
+ #[cfg(feature="snapshots")]
+ if matches!(frame, 1|14|34|62|73|80|92|99){
+ let image=w.render_to_image().expect("fixture scene");
+ let dir=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+ image.save(dir.join(format!("p10-{frame}.png"))).unwrap();
+ image::imageops::thumbnail(&image,800,800*image.height()/image.width()).save(dir.join(format!("p10-{frame}-small.png"))).unwrap();
+ }
+ match frame{
+ 2=>s.act(Play(0),w),
+ 5=>s.act(Queue(1),w),
+ 10=>s.act(Go(Library),w),
+ 16=>s.act(Go(Artists),w),
+ 22=>s.act(Go(Artist(0)),w),
+ 25=>s.act(Go(Album(1)),w),
+ 30=>{s.act(Go(Search),w);s.query="moon".into();assert_eq!(s.filtered(),vec![2]);},
+ 36=>s.act(Menu(2),w),
+ 40=>s.act(Like(2),w),
+ 46=>s.act(Go(Apple),w),
+ 52=>s.act(Go(Profile),w),
+ 58=>s.act(Go(Settings),w),
+ 64=>{s.act(Theme,w);s.act(Locale,w);},
+ 70=>s.act(Go(Songs),w),
+ 76=>s.act(Panel(echovault_desktop::Panel::Queue),w),
+ 82=>s.act(Panel(echovault_desktop::Panel::Lyrics),w),
+ 88=>s.act(Go(Immersive),w),
+ 94=>s.act(Mini,w),
+ 101=>{assert_eq!(s.player.current(),Some(0));assert_eq!(s.player.view.latest().queue.entries().len(),2);s.act(Mini,w);},
+ 112.. if s.player.view.latest().phase==Phase::Playing && s.player.view.latest().position.elapsed>Duration::ZERO=>{
+ println!("PASS Home Library Artists Album Search Apple Settings EN JA panels mini scale={} phase={:?} elapsed={:?}",w.scale_factor(),s.player.view.latest().phase,s.player.view.latest().position.elapsed);
+ w.remove_window();return;},
+ 450=>{println!("FAIL {:?}",s.player.view.latest().phase);w.remove_window();return;},
+ _=>{}
+ }
+ cx.notify();verify(frame+1,w,cx);
+ });
+}
