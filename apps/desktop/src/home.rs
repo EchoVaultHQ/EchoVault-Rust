@@ -435,13 +435,31 @@ impl Shell {
                 } else {
                     format!("{} · {}", fmt.codec, fmt.detail)
                 };
-                tile = tile.child(self.caption(text).font_family("Consolas").w_full());
+                tile = tile.child(self.caption(text).font_family("Geist Mono").w_full());
             }
             cards = cards.child(tile);
         }
         Some(col().flex_none().gap_1().child(head).child(cards))
     }
-    fn byline(&self, i: usize) -> String {
+    pub(super) fn chip(&self, i: usize) -> String {
+        let s = &self.player.songs[i];
+        let Some(f) = describe(s) else {
+            return self.tr("Source", "ソース").into();
+        };
+        if f.tier != "Lossy" && s.audio.depth > 0 && s.audio.rate > 0 {
+            format!(
+                "{} {}/{}",
+                f.codec,
+                s.audio.depth,
+                decimal(s.audio.rate as f64 / 1000.)
+            )
+        } else if let Some(k) = f.detail.strip_suffix(" kbps") {
+            format!("{} {}k", f.codec, k)
+        } else {
+            f.codec.into()
+        }
+    }
+    pub(super) fn byline(&self, i: usize) -> String {
         let artist = &self.player.songs[i].artist;
         if artist.is_empty() {
             self.tr("Unknown Artist", "不明なアーティスト").into()
@@ -528,7 +546,7 @@ impl Shell {
             );
             heading = heading.child(
                 self.caption(stats)
-                    .font_family("Consolas")
+                    .font_family("Geist Mono")
                     .text_color(self.color(8)),
             );
         }
@@ -614,7 +632,7 @@ impl Shell {
                 .child(self.caption(label))
                 .child(
                     div()
-                        .font_family("Consolas")
+                        .font_family("Geist Mono")
                         .text_size(px(22.))
                         .line_height(px(30.))
                         .child(value),
@@ -672,7 +690,7 @@ impl Shell {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(format.tier.to_uppercase()),
                         )
-                        .child(self.caption(format.detail).font_family("Consolas")),
+                        .child(self.caption(format.detail).font_family("Geist Mono")),
                 );
             }
             page = page.child(

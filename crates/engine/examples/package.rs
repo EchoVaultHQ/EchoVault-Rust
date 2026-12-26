@@ -90,7 +90,13 @@ fn main() -> Result<()> {
     )?;
     fs::write(
         dir.join("NOTICE.txt"),
-        "EchoVault 3 development build. Local evaluation only. No updater or installer.\nEchoVault Engine 0.1.0-beta.2 distributed separately by EchoVaultHQ. Redistribution and license review pending.\nBundled SQLite via libsqlite3-sys. See DEPENDENCIES.txt for Cargo license declarations.\n",
+        concat!(
+            "EchoVault 3 development build. Local evaluation only. No updater or installer.\nEchoVault Engine 0.1.0-beta.2 distributed separately by EchoVaultHQ. Redistribution and license review pending.\nBundled SQLite via libsqlite3-sys. See DEPENDENCIES.txt for Cargo license declarations.\n",
+            "\nGeist 1.10.0\n",
+            include_str!("../../../apps/desktop/assets/LICENSE-geist.txt"),
+            "\nLucide Static 1.91.0\n",
+            include_str!("../../../apps/desktop/assets/LICENSE-lucide.txt")
+        ),
     )?;
     let mut hashes = String::new();
     for relative in [

@@ -48,6 +48,7 @@ pub enum Command {
     Play(Entry),
     PlayQueue(Arc<Queue>),
     Select(QueueEntryId),
+    SeekCurrent(Session, Duration),
     Enqueue(Entry),
     PlayNext(Entry),
     Previous,
@@ -266,6 +267,11 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
             }
             Command::Stop => {
                 self.switch(None);
+            }
+            Command::SeekCurrent(session, offset) => {
+                if Some(session) == self.state.session {
+                    self.control(Operation::Seek(offset));
+                }
             }
             Command::Control(op) => self.control(op),
             Command::Account(account) => {

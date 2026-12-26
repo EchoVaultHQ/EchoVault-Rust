@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
+mod controls;
 mod home;
+mod icons;
 mod ipc;
 mod measure;
 mod platform;
@@ -40,6 +42,16 @@ enum Intent {
     PlayRow(usize),
     Select(echovault_domain::QueueEntryId),
     Shelf(usize, usize),
+    Shuffle,
+    Repeat,
+    Mute,
+    Popup(controls::Popup),
+    Equalize(usize, i8),
+    ResetEq,
+    Preset(usize),
+    Minimize,
+    Maximize,
+    Close,
     Featured,
     UndoQueue,
     RefreshHome,
@@ -58,11 +70,13 @@ enum Intent {
     Membership(usize, Option<i64>),
     Mini,
     Volume(u16),
-    Seek(u64),
+    Seek(echovault_domain::Session, u64),
+    LyricSeek(i64, u64),
 }
 struct Shell {
     player: Runtime,
     home_data: home::HomeData,
+    controls: controls::Controls,
     focus: FocusHandle,
     page: Page,
     back: Vec<Page>,
@@ -187,7 +201,11 @@ impl Shell {
         action: Intent,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let over = self.color(3);
+        let over = if matches!(action, Intent::Close) {
+            rgb(0xc42b1c)
+        } else {
+            self.color(3)
+        };
         row()
             .id(id)
             .justify_center()
@@ -206,17 +224,48 @@ impl Shell {
         a: Intent,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        self.button(id, a, cx)
-            .size(px(36.))
-            .font_family("Segoe MDL2 Assets")
-            .text_size(px(17.))
-            .child(label)
+        self.button(id, a, cx).size(px(36.)).flex_none().child(
+            svg()
+                .text_color(if id == "liked" {
+                    rgb(0xffffff)
+                } else {
+                    self.color(4)
+                })
+                .data(label.as_bytes())
+                .size(px(match id {
+                    "home" | "songs" | "library" | "artists" | "apple" | "enhance" | "media"
+                    | "back" | "forward" => 20.,
+                    "minimize" | "maximize" | "close" => 14.,
+                    _ => 17.,
+                })),
+        )
     }
     fn act(&mut self, a: Intent, w: &mut Window) {
         use Intent::*;
         self.menu = None;
         let was = self.page;
+        if !matches!(a, Popup(_) | Volume(_) | Mute | Equalize(..) | ResetEq) {
+            self.controls.open = None;
+        }
         match a {
+            Minimize => w.minimize_window(),
+            Maximize => w.zoom_window(),
+            Close => w.remove_window(),
+            Shuffle => {
+                self.dispatch(ipc::Control::Shuffle, w);
+            }
+            Repeat => self.cycle_repeat(),
+            Mute => self.mute(),
+            Popup(p) => {
+                self.controls.open = if self.controls.open == Some(p) {
+                    None
+                } else {
+                    Some(p)
+                }
+            }
+            Equalize(n, db) => self.equalize(Some((n, db))),
+            ResetEq => self.equalize(None),
+            Preset(n) => self.preset(n),
             Go(p) => {
                 if self.page != p {
                     self.back.push(self.page);
@@ -278,9 +327,20 @@ impl Shell {
             Next => self.player.send(Command::Next),
             Previous => self.player.send(Command::Previous),
             Volume(v) => self.player.send(Command::Volume(v)),
-            Seek(t) => self
+            LyricSeek(id, t) => {
+                let snap = self.player.view.latest();
+                if let Some(session) = snap.session
+                    && snap
+                        .entry
+                        .as_ref()
+                        .is_some_and(|e| e.edition.0 == id as u64)
+                {
+                    self.act(Seek(session, t), w);
+                }
+            }
+            Seek(session, t) => self
                 .player
-                .send(Command::Control(Operation::Seek(Duration::from_millis(t)))),
+                .send(Command::SeekCurrent(session, Duration::from_millis(t))),
             Panel(p) => self.layout.toggle(p),
             Theme => {
                 self.light = !self.light;
@@ -461,6 +521,11 @@ impl Shell {
             "k" if k.modifiers.control || k.modifiers.platform => Intent::Go(Page::Search),
             "left" if k.modifiers.alt => Intent::Back,
             "right" if k.modifiers.alt => Intent::Forward,
+            "escape" if self.controls.open.is_some() => {
+                self.controls.open = None;
+                cx.notify();
+                return;
+            }
             "escape" if self.tour.is_some() => Intent::Tour(None),
             "escape" if self.menu.is_some() => {
                 self.menu = None;
@@ -490,8 +555,30 @@ impl Shell {
                 return;
             }
             "space" => Intent::Toggle,
-            "right" => Intent::Next,
-            "left" => Intent::Previous,
+            _ if k.modifiers.control || k.modifiers.platform => match k.key.as_str() {
+                "right" => Intent::Next,
+                "left" => Intent::Previous,
+                "l" => Intent::Go(Page::Library),
+                "1" => Intent::Go(Page::Home),
+                "2" => Intent::Go(Page::Songs),
+                "3" => Intent::Go(Page::Artists),
+                "4" => Intent::Go(Page::Playlists),
+                _ => return,
+            },
+            "right" | "left" => {
+                self.step_time(if k.key == "right" { 5 } else { -5 }, w);
+                cx.notify();
+                return;
+            }
+            "up" | "down" => {
+                self.step_volume(if k.key == "up" { 1000 } else { -1000 }, w);
+                cx.notify();
+                return;
+            }
+            "m" => Intent::Mute,
+            "s" => Intent::Shuffle,
+            "r" => Intent::Repeat,
+            "/" => Intent::Go(Page::Search),
             _ => return,
         };
         self.act(a, w);
@@ -503,32 +590,84 @@ impl Shell {
         } else {
             self.tr("Search...", "検索...").into()
         };
-        row()
-            .h(px(58.))
-            .px_3()
-            .gap_1()
+        let title = row()
+            .h(px(32.))
             .flex_none()
-            .child(self.icon("back", "", Intent::Back, cx))
-            .child(self.icon("forward", "", Intent::Forward, cx))
-            .child(div().flex_1())
             .child(
-                self.button("search", Intent::Go(Page::Search), cx)
-                    .w(relative(0.42))
-                    .max_w(px(520.))
-                    .h(px(40.))
-                    .bg(self.color(2))
-                    .border_1()
-                    .border_color(self.color(3))
-                    .px_4()
-                    .gap_3()
-                    .child(div().font_family("Segoe MDL2 Assets").child("\u{e721}"))
-                    .child(div().flex_1().truncate().child(value))
-                    .child(self.note("Ctrl K")),
+                div()
+                    .flex_1()
+                    .h_full()
+                    .on_mouse_down(MouseButton::Left, |e, w, _| {
+                        if e.click_count == 2 {
+                            w.zoom_window();
+                        } else {
+                            w.start_window_move();
+                        }
+                    }),
             )
-            .child(div().flex_1())
-            .child(self.icon("profile", "", Intent::Go(Page::Profile), cx))
-            .child(self.icon("theme", "", Intent::Theme, cx))
-            .child(self.icon("settings", "", Intent::Go(Page::Settings), cx))
+            .child(
+                self.icon("minimize", icons::MINUS, Intent::Minimize, cx)
+                    .rounded_none()
+                    .text_size(px(14.))
+                    .w(px(46.))
+                    .h_full(),
+            )
+            .child(
+                self.icon("maximize", icons::SQUARE, Intent::Maximize, cx)
+                    .rounded_none()
+                    .text_size(px(12.))
+                    .w(px(46.))
+                    .h_full(),
+            )
+            .child(
+                self.icon("close", icons::X, Intent::Close, cx)
+                    .rounded_none()
+                    .w(px(46.))
+                    .h_full(),
+            );
+        col()
+            .flex_none()
+            .when(cfg!(windows), |c| c.child(title))
+            .child(
+                row()
+                    .h(px(60.))
+                    .pt_2()
+                    .pb_3()
+                    .px_4()
+                    .gap_1()
+                    .flex_none()
+                    .child(self.icon("back", icons::CHEVRON_LEFT, Intent::Back, cx))
+                    .child(self.icon("forward", icons::CHEVRON_RIGHT, Intent::Forward, cx))
+                    .child(div().flex_1())
+                    .child(
+                        self.button("search", Intent::Go(Page::Search), cx)
+                            .w(relative(0.42))
+                            .max_w(px(520.))
+                            .h(px(40.))
+                            .bg(self.color(2))
+                            .border_1()
+                            .border_color(self.color(3))
+                            .px_4()
+                            .gap_3()
+                            .child(
+                                svg()
+                                    .text_color(self.color(5))
+                                    .data(icons::SEARCH.as_bytes())
+                                    .size(px(18.)),
+                            )
+                            .child(div().flex_1().truncate().child(value))
+                            .child(self.note("Ctrl K")),
+                    )
+                    .child(div().flex_1())
+                    .child(self.icon("profile", icons::USER, Intent::Go(Page::Profile), cx))
+                    .child(self.icon(
+                        "theme",
+                        if self.light { icons::MOON } else { icons::SUN },
+                        Intent::Theme,
+                        cx,
+                    ))
+                    .child(self.icon("settings", icons::SETTINGS, Intent::Go(Page::Settings), cx)),
+            )
     }
     fn rail(&self, cx: &mut Context<Self>) -> Div {
         use Page::*;
@@ -541,18 +680,19 @@ impl Shell {
             .gap_1()
             .flex_none();
         for (id, page, label) in [
-            ("home", Home, ""),
-            ("songs", Songs, ""),
-            ("library", Library, ""),
-            ("artists", Artists, ""),
-            ("apple", Apple, ""),
-            ("enhance", Enhance, ""),
-            ("media", Media, ""),
-            ("liked", Liked, ""),
+            ("home", Home, icons::HOUSE),
+            ("songs", Songs, icons::MUSIC),
+            ("library", Library, icons::LIBRARY),
+            ("artists", Artists, icons::USER),
+            ("apple", Apple, icons::MUSIC_2),
+            ("enhance", Enhance, icons::SPARKLES),
+            ("media", Media, icons::FOLDER_COG),
+            ("liked", Liked, icons::HEART),
         ] {
             rail = rail.child(
                 self.icon(id, label, Intent::Go(page), cx)
                     .size(px(44.))
+                    .text_size(px(20.))
                     .when(self.page == page, |b| b.bg(self.color(3)))
                     .when(page == Liked, |b| {
                         b.mt_2()
@@ -578,8 +718,12 @@ impl Shell {
                     .child(p.name.chars().take(2).collect::<String>()),
             );
         }
-        rail.child(div().flex_1())
-            .child(self.icon("queue", "", Intent::Panel(Panel::Queue), cx))
+        rail.child(div().flex_1()).child(self.icon(
+            "queue",
+            icons::LIST_MUSIC,
+            Intent::Panel(Panel::Queue),
+            cx,
+        ))
     }
 }
 impl Render for Shell {
@@ -589,12 +733,15 @@ impl Render for Shell {
             .size_full()
             .bg(self.color(0))
             .text_color(self.color(4))
-            .font_family("Segoe UI")
+            .font_family("Geist")
             .text_size(px(14.))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key));
+            .on_key_down(cx.listener(Self::key))
+            .on_mouse_move(cx.listener(Self::drag_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::drag_end))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drag_end));
         if self.mini {
-            return root.child(self.player_bar(width, cx));
+            return root.child(self.mini_controls(cx));
         }
         if self.page == Page::Immersive {
             let mut body = row().flex_1().justify_center().gap_8();
@@ -737,7 +884,9 @@ impl Render for Shell {
                     ),
             );
         }
-        middle = middle.children(self.toast(cx));
+        middle = middle
+            .children(self.toast(cx))
+            .children(self.control_popup(cx));
         root.when_some(self.player.error.clone(), |root, error| {
             root.child(
                 div()
@@ -797,6 +946,7 @@ fn main() -> echovault_storage::Result<()> {
     };
     let player = Runtime::new(fixture, folder)?;
     gpui_platform::application().run(move |cx: &mut App| {
+        icons::register(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()
@@ -807,6 +957,11 @@ fn main() -> echovault_storage::Result<()> {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                #[cfg(windows)]
+                titlebar: Some(TitlebarOptions {
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             move |window, cx| {
@@ -891,6 +1046,7 @@ fn main() -> echovault_storage::Result<()> {
                     let reduced_motion = setting("motion").as_deref() == Some("0");
                     let likes = player.liked();
                     Shell {
+                        controls: Default::default(),
                         home_data: home::HomeData::load(&player),
                         tour,
                         player,
@@ -1022,6 +1178,26 @@ fn verify_shelf(stage: u8, frame: u32, window: &mut Window, cx: &mut Context<She
             }
             (3,Some(0),Phase::Paused)=>{s.act(Intent::Featured,w);next+=1;}
             (4,Some(0),Phase::Playing)=>{
+                s.act(Intent::Mute,w);
+                s.act(Intent::Shuffle,w);
+                s.act(Intent::Repeat,w);
+                next+=1;
+            }
+            (5,Some(0),Phase::Playing) if snap.volume==0 && snap.queue.shuffled() && snap.queue.repeat()==echovault_core::Repeat::All=>{
+                s.act(Intent::Mute,w);
+                s.act(Intent::Repeat,w);
+                s.act(Intent::Shuffle,w);
+                s.act(Intent::Preset(1),w);
+                next+=1;
+            }
+            (6,Some(0),Phase::Playing) if snap.volume==5000 && !snap.queue.shuffled() && snap.queue.repeat()==echovault_core::Repeat::One && snap.local_output.eq_db[0]==6=>{
+                s.act(Intent::ResetEq,w);
+                s.act(Intent::Repeat,w);
+                s.step_time(5,w);
+                next+=1;
+            }
+            (7,Some(0),Phase::Playing) if snap.position.elapsed.as_secs()>=5 && snap.queue.repeat()==echovault_core::Repeat::Off && snap.local_output.eq_db==[0;10]=>{
+                println!("PASS mute shuffle repeat equalizer preset reset seek");
                 println!("PASS Home Library Artists Album Search Apple Settings EN JA panels mini shelf reuse undo pause resume scale={}",w.scale_factor());
                 w.remove_window();return;
             }

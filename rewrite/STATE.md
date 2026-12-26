@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P10 follow-up. Verified local checkpoint “Restore Home shelves, listening history and queue undo” after f2200eb. See evidence/P00-parity.md. Release blocked.
+**Current step** — Paused by user at P10 parity follow-up. Home 03fa271, then “Restore player controls, shortcuts and desktop artwork”. Windows fixture and Clippy passed. No jobs running. P16 release remains blocked.
 
-**Next action** — Compare PlayerBar and scrubber behavior to pinned source, implement in apps/desktop/src and verify --fixture --verify. No active jobs.
+**Next action** — Resume from [player evidence](evidence/P00-parity.md#player-follow-up). Compare pinned PlayerBar and Library with apps/desktop/src/controls.rs and surfaces.rs. Check actual pointer drag and compact widths, then Library functions. Rebuild portable package after parity work. No pushes.
 
 ## Repository boundaries
 

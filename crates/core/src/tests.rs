@@ -632,3 +632,16 @@ fn history_requires_confirmation_and_ignores_control_generations() {
     playing(&tx, &mut p);
     assert_eq!(p.take_started(), Some(&entry(1)));
 }
+
+#[test]
+fn delayed_seek_is_ignored_after_queue_change() {
+    let (tx, mut p) = setup();
+    run(&tx, &mut p, [Play(entry(1)), Enqueue(entry(3))]);
+    let prior = playing(&tx, &mut p);
+    run(&tx, &mut p, [Next]);
+    let current = playing(&tx, &mut p);
+    run(&tx, &mut p, [SeekCurrent(prior, Duration::from_secs(5))]);
+    assert_eq!(p.state.session, Some(current));
+    assert_eq!(p.state.phase, Phase::Playing);
+    assert_eq!(p.state.position.elapsed, Duration::ZERO);
+}

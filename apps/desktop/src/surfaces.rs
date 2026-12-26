@@ -365,10 +365,14 @@ impl Shell {
             .take(6)
         {
             body = body.child(
-                self.button(("line", n), Intent::Seek(*ms), cx)
-                    .justify_start()
-                    .text_color(self.color(if current == n + 1 { 4 } else { 5 }))
-                    .child(self.heading(text.clone(), 19.)),
+                self.button(
+                    ("line", n),
+                    Intent::LyricSeek(self.player.songs[i].id, *ms),
+                    cx,
+                )
+                .justify_start()
+                .text_color(self.color(if current == n + 1 { 4 } else { 5 }))
+                .child(self.heading(text.clone(), 19.)),
             );
         }
         body
@@ -417,138 +421,6 @@ impl Shell {
             }
         }
         pane
-    }
-    fn slider(
-        &self,
-        id: &'static str,
-        position: f32,
-        length: Option<u64>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
-        let region = bounds.clone();
-        let hit = canvas(move |area, _, _| region.set(area), |_, _, _, _| {})
-            .absolute()
-            .size_full();
-        row()
-            .id(id)
-            .relative()
-            .cursor_pointer()
-            .h(px(22.))
-            .child(hit)
-            .child(
-                div()
-                    .w_full()
-                    .h(px(4.))
-                    .bg(self.color(3))
-                    .rounded_full()
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(position.clamp(0., 1.)))
-                            .bg(self.color(4))
-                            .rounded_full(),
-                    ),
-            )
-            .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
-                let b = bounds.get();
-                let pct = (f32::from(e.position().x - b.origin.x)
-                    / f32::from(b.size.width).max(1.))
-                .clamp(0., 1.);
-                this.act(
-                    match length {
-                        Some(ms) => Intent::Seek((ms as f32 * pct) as u64),
-                        None => Intent::Volume((10000. * pct) as u16),
-                    },
-                    w,
-                );
-                cx.notify();
-            }))
-    }
-    pub(super) fn player_bar(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let snapshot = self.player.view.latest();
-        let mut bar = row()
-            .gap_2()
-            .h(px(70.))
-            .px_3()
-            .border_1()
-            .border_color(self.color(3))
-            .rounded(px(22.));
-        let mut progress = row().h(px(26.)).gap_2().px_4();
-        if let Some(i) = self.player.current() {
-            let s = &self.player.songs[i];
-            let length = s.duration as u64;
-            let at = snapshot.position.elapsed.as_secs();
-            bar = bar
-                .child(
-                    self.button("cover", Intent::Panel(Panel::NowPlaying), cx)
-                        .child(self.cover(i, 46.)),
-                )
-                .child(
-                    col()
-                        .min_w_0()
-                        .max_w(px(178.))
-                        .child(div().truncate().child(s.title.clone()))
-                        .child(self.note(s.artist.clone())),
-                );
-            progress = progress.child(self.note(clock(at)));
-            let ms = (s.duration * 1000.) as u64;
-            progress = progress.child(
-                self.slider(
-                    "seek",
-                    snapshot.position.elapsed.as_secs_f32() / s.duration.max(0.1) as f32,
-                    Some(ms),
-                    cx,
-                )
-                .flex_1()
-                .mx_3(),
-            );
-            progress = progress.child(self.note(format!("-{}", clock(length.saturating_sub(at)))));
-        }
-        bar = bar
-            .child(div().flex_1())
-            .child(self.icon("prev", "", Intent::Previous, cx))
-            .child(self.icon(
-                "toggle",
-                if snapshot.phase == Phase::Playing {
-                    ""
-                } else {
-                    ""
-                },
-                Intent::Toggle,
-                cx,
-            ))
-            .child(self.icon("next", "", Intent::Next, cx))
-            .child(div().flex_1());
-        if width > 700. {
-            bar = bar
-                .child(self.icon("immersive", "", Intent::Go(Page::Immersive), cx))
-                .child(self.icon("lyrics", "", Intent::Panel(Panel::Lyrics), cx))
-                .child(self.icon("queue-bar", "", Intent::Panel(Panel::Queue), cx));
-            if let Some(i) = self.player.current() {
-                bar = bar.child(self.icon(
-                    "heart",
-                    if self.likes.contains(&i) {
-                        ""
-                    } else {
-                        ""
-                    },
-                    Intent::Like(i),
-                    cx,
-                ));
-            }
-            let volume = self
-                .slider("volume", snapshot.volume as f32 / 10000., None, cx)
-                .w(px(92.));
-            bar = bar.child(volume);
-        }
-        bar = bar.child(self.icon("mini", "", Intent::Mini, cx));
-        col()
-            .px_3()
-            .pb_2()
-            .flex_none()
-            .child(progress.gap_0())
-            .child(bar)
     }
 }
 fn clock(t: u64) -> String {
