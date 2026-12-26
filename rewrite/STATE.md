@@ -1,12 +1,12 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P07 checkpoint after 84c81f9. Domain, core, providers, engine and native tests. 47 offline tests and 4 separate native tests passed.
+**Current step** — P08.1 blocked after 4a4c76f. Read pinned schema.sql, index.js and migrations.js. cargo info rusqlite --offline failed to find the crate. Only rewrite/STATE.md changed.
 
-**Next action** — Read P08 and inspect storage prerequisites. See evidence/P07-audio.md for open hardware and Apple checks.
+**Next action** — Await approval for rusqlite with backup and bundled SQLite and required Cargo dependencies. Then add crates/storage, lock dependencies and generate disposable 2.x fixtures under target. No live profiles.
 
 ## Repository boundaries
 
-- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. No dependency downloads needed for SQLite. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. Windows SDK x64 required components restored under target/windows-sdk-x64 with approval. User approved Windows x64 engine 0.1.0-beta.2 only, verified in target/engine. No further software approved. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
+- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. P00 used an existing Node SQLite prebuild. P08 Rust bindings are absent. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. Windows SDK x64 required components restored under target/windows-sdk-x64 with approval. User approved Windows x64 engine 0.1.0-beta.2 only, verified in target/engine. No further software approved. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
 
 | Role | Location and revision |
 |---|---|
@@ -31,7 +31,8 @@
 | P05 | Blocked | [Five offline tests](evidence/P05-apple.md). Real auth, catalog and native renderer unavailable on Windows and Linux. |
 | P06 | Core verified | 15 core tests, shared full/mini snapshot API, simulated GPUI consumer, paused recovery and scrobble guard. Final UI and live reporting untested. |
 | P07 | Partial | [Audio evidence](evidence/P07-audio.md). Windows engine transition passed. Hardware and native Apple gates open. |
-| P08–P09 | Pending | Migration and library tests |
+| P08 | Blocked on approval | No rusqlite or libsqlite3-sys in Cargo.lock or local registry. Pinned schema has eight tables. Include startup fields for played time, file size/hash, enhancement and folder scan, plus optional runtime format, loudness, gain/peak and mtime fields. No migration run. |
+| P09 | Pending | Library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |
 
