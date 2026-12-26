@@ -590,3 +590,45 @@ fn opt_in_listen_per_occurrence() {
         run(&tx, &mut p, [Next]);
     }
 }
+
+#[test]
+fn shelf_selection_and_undo_preserve_occurrences_and_shuffle() {
+    let (tx, mut p) = setup();
+    assert!(Queue::collection(vec![entry(1), entry(1)], 1, crate::Repeat::Off).is_none());
+    assert!(Queue::collection(vec![entry(1)], 1, crate::Repeat::Off).is_none());
+    let queue = Arc::new(
+        Queue::collection(vec![entry(1), entry(3), entry(4)], 1, crate::Repeat::All).unwrap(),
+    );
+    run(&tx, &mut p, [PlayQueue(queue)]);
+    assert_eq!(p.state.entry, Some(entry(3)));
+    run(&tx, &mut p, [Select(QueueEntryId(4)), Shuffle(Some(7))]);
+    let restore = p.state.queue.clone();
+    assert_eq!(restore.selected(), Some(&entry(4)));
+    run(&tx, &mut p, [Play(entry(5)), Select(QueueEntryId(1))]);
+    assert_eq!(p.state.entry, Some(entry(5)));
+    run(&tx, &mut p, [PlayQueue(restore.clone())]);
+    assert_eq!(restore, p.state.queue);
+    assert_eq!(p.state.entry, Some(entry(4)));
+    run(&tx, &mut p, [Shuffle(None), Previous]);
+    assert_eq!(p.state.entry, Some(entry(3)));
+}
+
+#[test]
+fn history_requires_confirmation_and_ignores_control_generations() {
+    let (tx, mut p) = setup();
+    run(
+        &tx,
+        &mut p,
+        [Play(entry(1)), Command::Repeat(crate::Repeat::One)],
+    );
+    assert!(p.take_started().is_none());
+    playing(&tx, &mut p);
+    assert_eq!(p.take_started(), Some(&entry(1)));
+    assert!(p.take_started().is_none());
+    run(&tx, &mut p, [Control(Pause), Control(Resume)]);
+    let resumed = playing(&tx, &mut p);
+    assert!(p.take_started().is_none());
+    run(&tx, &mut p, [Report(resumed, Event::Ended)]);
+    playing(&tx, &mut p);
+    assert_eq!(p.take_started(), Some(&entry(1)));
+}

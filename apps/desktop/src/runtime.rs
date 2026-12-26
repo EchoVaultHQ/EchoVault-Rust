@@ -145,6 +145,13 @@ impl Runtime {
                         .into(),
                     album: title.to_string(),
                     duration: 12.,
+                    audio: echovault_storage::library::AudioFacts {
+                        extension: "wav".into(),
+                        size: 2_304_044,
+                        depth: 16,
+                        rate: 48_000,
+                        ..Default::default()
+                    },
                 }
             })
             .collect()
@@ -240,9 +247,27 @@ impl Runtime {
         let done = Arc::new(AtomicBool::new(false));
         let quit = done.clone();
         let stop = port.clone();
+        // Disk latency must not stall playback commands or engine events.
+        let history = Library::open(&dir.join(echovault_storage::DATABASE))?;
+        let (counts, plays) = std::sync::mpsc::sync_channel::<i64>(64);
+        let writer = thread::spawn(move || {
+            for id in plays {
+                if history.record_play(id).is_err() {
+                    eprintln!("Unable to update listening history");
+                }
+            }
+        });
         let worker = thread::spawn(move || {
             while !quit.load(Ordering::Acquire) {
                 owner.drain();
+                if let Some(Entry {
+                    source: SourceId::Local { content },
+                    ..
+                }) = owner.take_started()
+                    && counts.try_send(*content as i64).is_err()
+                {
+                    eprintln!("Listening history writer unavailable");
+                }
                 thread::park_timeout(Duration::from_millis(
                     if owner.snapshot().phase == echovault_core::Phase::Stopped {
                         100
@@ -257,6 +282,8 @@ impl Runtime {
             }
             let _ = stop.try_send(Command::Stop);
             owner.drain();
+            drop(counts);
+            let _ = writer.join();
         });
         Ok(Self {
             images,
@@ -407,6 +434,7 @@ mod tests {
         assert_eq!(restored.view.latest().phase, echovault_core::Phase::Paused);
         assert_eq!(restored.view.latest().entry, Some(entry));
         assert_eq!(restored.liked(), [0]);
+        assert_eq!(restored.db.home_shelves()?[0], [more[0].id]);
         Ok(())
     }
     #[test]

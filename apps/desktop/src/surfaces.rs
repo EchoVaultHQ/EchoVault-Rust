@@ -1,5 +1,5 @@
 use super::*;
-use jiff::Zoned;
+
 impl Shell {
     pub(super) fn filtered(&self) -> Vec<usize> {
         if let Page::Playlist(id) = self.page {
@@ -41,156 +41,7 @@ impl Shell {
             .map(|(i, _)| i)
             .collect()
     }
-    fn home(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let hour = if self.player.fixture {
-            9
-        } else {
-            Zoned::now().hour()
-        };
-        let greeting = match hour {
-            5..12 => self.tr("Good morning", "おはようございます"),
-            12..17 => self.tr("Good afternoon", "こんにちは"),
-            _ => self.tr("Good evening", "こんばんは"),
-        };
-        let tracks = &self.player.songs;
-        let mut page = col()
-            .gap_5()
-            .child(self.heading(greeting, (width * 0.05).clamp(38., 68.)));
-        if tracks.is_empty() {
-            return page
-                .child(self.note(self.tr("Your library is empty", "ライブラリは空です")))
-                .child(
-                    self.button("folder", Intent::Go(Page::Media), cx)
-                        .bg(self.color(4))
-                        .text_color(self.color(0))
-                        .w(px(144.))
-                        .h(px(44.))
-                        .child(self.tr("Add folder", "フォルダを追加")),
-                );
-        }
-        let artists = tracks
-            .iter()
-            .map(|s| &s.artist)
-            .collect::<std::collections::HashSet<_>>()
-            .len();
-        let albums = tracks
-            .iter()
-            .map(|s| &s.album)
-            .collect::<std::collections::HashSet<_>>()
-            .len();
-        let hours = tracks.iter().map(|s| s.duration).sum::<f64>() / 3600.;
-        page = page.child(self.note(format!(
-            "{} {}  ·  {artists} {}  ·  {albums} {}",
-            tracks.len(),
-            self.tr("tracks", "曲"),
-            self.tr("Artists", "アーティスト"),
-            self.tr("Albums", "アルバム")
-        )));
-        let mut facts = row().gap_4().py_3();
-        for (label, value) in [
-            (
-                self.tr("Lossless", "ロスレス"),
-                if self.player.fixture { "100%" } else { "—" }.to_owned(),
-            ),
-            (
-                self.tr("Listening time", "再生時間"),
-                format!("{hours:.2} h"),
-            ),
-            (
-                self.tr("Library size", "ライブラリサイズ"),
-                if self.player.fixture {
-                    "0.03 GB"
-                } else {
-                    "—"
-                }
-                .into(),
-            ),
-        ] {
-            facts = facts.child(
-                col()
-                    .flex_1()
-                    .px_3()
-                    .border_l_1()
-                    .border_color(self.color(3))
-                    .child(self.note(label))
-                    .child(
-                        div()
-                            .font_family("Consolas")
-                            .text_size(px(23.))
-                            .child(value),
-                    ),
-            );
-        }
-        let i = self.player.current().unwrap_or(0);
-        let s = &tracks[i];
-        let playing = self.player.view.latest().phase == Phase::Playing;
-        let featured = row()
-            .gap_5()
-            .bg(self.color(2))
-            .border_1()
-            .border_color(self.color(3))
-            .rounded(px(22.))
-            .p_4()
-            .child(self.cover(i, 136.))
-            .child(
-                col()
-                    .gap_2()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.heading(s.title.clone(), 36.))
-                    .child(self.note(s.artist.clone()))
-                    .child(
-                        row()
-                            .gap_3()
-                            .child(
-                                self.button("play", Intent::Toggle, cx)
-                                    .px_5()
-                                    .h(px(44.))
-                                    .bg(self.color(4))
-                                    .text_color(self.color(0))
-                                    .child(if playing {
-                                        self.tr("Ⅱ   Pause", "Ⅱ   一時停止")
-                                    } else {
-                                        self.tr("▶   Play", "▶   再生")
-                                    }),
-                            )
-                            .when(self.player.fixture, |r| {
-                                r.child(self.note("WAV  ·  16-bit / 48 kHz"))
-                            }),
-                    ),
-            );
-        let mut shelf = row().gap_4();
-        let n = (((width - 48.) / 155.).floor() as usize).clamp(1, 8);
-        let side = ((width - 74.) / n as f32 - 14.).max(70.);
-        for (id, song) in tracks.iter().enumerate().take(n) {
-            shelf = shelf.child(
-                self.button(("shelf", id), Intent::Play(id), cx)
-                    .flex_col()
-                    .items_start()
-                    .rounded_lg()
-                    .gap_1()
-                    .w(px(side))
-                    .child(self.cover(id, side))
-                    .child(div().truncate().child(song.title.clone()))
-                    .child(self.note(song.artist.clone())),
-            );
-        }
-        page.child(facts)
-            .child(featured)
-            .child(
-                row()
-                    .gap_4()
-                    .child(self.note(self.tr("jump back in", "もう一度聴く")))
-                    .child(div().flex_1().h(px(1.)).bg(self.color(3)))
-                    .child(
-                        self.button("more", Intent::Go(Page::Songs), cx)
-                            .child(self.tr("See all", "すべて表示")),
-                    ),
-            )
-            .child(shelf)
-    }
-
-    fn track(&self, i: usize, width: f32, cx: &mut Context<Self>) -> Div {
+    fn track(&self, i: usize, n: usize, width: f32, cx: &mut Context<Self>) -> Div {
         let s = &self.player.songs[i];
         row()
             .w(px((width - 50.).max(120.)))
@@ -199,7 +50,7 @@ impl Shell {
             .border_b_1()
             .border_color(self.color(3))
             .child(
-                self.button(("track", i), Intent::Play(i), cx)
+                self.button(("track", n), Intent::PlayRow(n), cx)
                     .justify_start()
                     .rounded_md()
                     .flex_1()
@@ -301,7 +152,7 @@ impl Shell {
                 range
                     .map(|n| {
                         if !grid {
-                            return this.track(ids[n], width, cx);
+                            return this.track(ids[n], n, width, cx);
                         }
                         let mut line = row().gap_4().pb_5();
                         for &i in &ids[n * columns..((n + 1) * columns).min(count)] {
@@ -390,6 +241,7 @@ impl Shell {
                                     s.back.clear();
                                     s.forward.clear();
                                     s.likes = s.player.liked();
+                                    s.home_data.reload(&s.player);
                                     s.page = Page::Library;
                                     s.request_search(false, cx);
                                 }
@@ -410,6 +262,7 @@ impl Shell {
         use Page::*;
         let page = match self.page {
             Home => self.home(width, cx),
+            Playlists => self.playlists_page(cx),
             Library | Songs | Artists | Artist(_) | Album(_) | Search | Liked | Playlist(_) => {
                 return self.collection(width, cx);
             }
@@ -544,7 +397,7 @@ impl Shell {
                     .position(|s| s.id as u64 == e.edition.0)
                 {
                     list = list.child(
-                        self.button(("queued", n), Intent::Play(i), cx)
+                        self.button(("queued", n), Intent::Select(e.occurrence), cx)
                             .justify_start()
                             .gap_3()
                             .py_2()

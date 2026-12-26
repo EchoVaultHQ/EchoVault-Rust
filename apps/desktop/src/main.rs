@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod home;
 mod ipc;
 mod measure;
 mod platform;
@@ -24,6 +25,7 @@ enum Page {
     Enhance,
     Media,
     Liked,
+    Playlists,
     Playlist(i64),
     Settings,
     Profile,
@@ -35,6 +37,13 @@ enum Intent {
     Back,
     Forward,
     Play(usize),
+    PlayRow(usize),
+    Select(echovault_domain::QueueEntryId),
+    Shelf(usize, usize),
+    Featured,
+    UndoQueue,
+    RefreshHome,
+    ScrollShelf(usize, i8),
     Toggle,
     Next,
     Previous,
@@ -53,6 +62,7 @@ enum Intent {
 }
 struct Shell {
     player: Runtime,
+    home_data: home::HomeData,
     focus: FocusHandle,
     page: Page,
     back: Vec<Page>,
@@ -121,9 +131,15 @@ impl Shell {
     }
     fn color(&self, index: usize) -> Rgba {
         rgb(if self.light {
-            [0xf6f3ee, 0xefebe4, 0xffffff, 0xddd7cc, 0x1c1a17, 0x5c574f]
+            [
+                0xf6f3ee, 0xefebe4, 0xffffff, 0xddd7cc, 0x1c1a17, 0x5c574f, 0xc5beb0, 0xe6e1d8,
+                0x8f897f, 0x6c5ce7, 0xffffff,
+            ]
         } else {
-            [0, 0x0a0a0a, 0x141414, 0x232323, 0xededed, 0xa0a0a0]
+            [
+                0, 0x0a0a0a, 0x141414, 0x232323, 0xededed, 0xa0a0a0, 0x333333, 0x1a1a1a, 0x828282,
+                0xededed, 0,
+            ]
         }[index])
     }
     fn heading(&self, s: impl Into<SharedString>, size: f32) -> Div {
@@ -199,6 +215,7 @@ impl Shell {
     fn act(&mut self, a: Intent, w: &mut Window) {
         use Intent::*;
         self.menu = None;
+        let was = self.page;
         match a {
             Go(p) => {
                 if self.page != p {
@@ -219,7 +236,31 @@ impl Shell {
                     self.page = p;
                 }
             }
+            PlayRow(n) => {
+                let ids = self.filtered();
+                self.queue_from(ids, n, None);
+            }
+            Select(id) => self.player.send(Command::Select(id)),
+            ScrollShelf(id, dir) => self.home_data.scroll(id, dir),
+            RefreshHome => self.home_data.reload(&self.player),
+            Shelf(id, n) => self.queue_from(self.home_data.shelves[id].clone(), n, Some(id)),
+            Featured => {
+                if let Some((id, i)) = self.home_data.featured() {
+                    if self.player.current() == Some(i)
+                        && matches!(
+                            self.player.view.latest().phase,
+                            Phase::Playing | Phase::Paused
+                        )
+                    {
+                        self.act(Toggle, w);
+                    } else {
+                        self.act(Shelf(id, 0), w);
+                    }
+                }
+            }
+            UndoQueue => self.undo_queue(),
             Play(i) => {
+                self.home_data.forget_queue();
                 let entry = self.player.entry(i);
                 self.player.send(Command::Play(entry));
             }
@@ -330,6 +371,9 @@ impl Shell {
                     size(px(1140.), px(740.))
                 });
             }
+        }
+        if was != self.page && matches!(self.page, Page::Home | Page::Playlists) {
+            self.home_data.reload(&self.player);
         }
     }
     fn dispatch(&mut self, cmd: ipc::Control, w: &mut Window) -> &'static str {
@@ -693,6 +737,7 @@ impl Render for Shell {
                     ),
             );
         }
+        middle = middle.children(self.toast(cx));
         root.when_some(self.player.error.clone(), |root, error| {
             root.child(
                 div()
@@ -825,7 +870,7 @@ fn main() -> echovault_storage::Result<()> {
                                         80
                                     };
                                     let current = snapshot.revision;
-                                    if current != revision {
+                                    if s.home_data.expire() || current != revision {
                                         revision = current;
                                         cx.notify();
                                     }
@@ -846,6 +891,7 @@ fn main() -> echovault_storage::Result<()> {
                     let reduced_motion = setting("motion").as_deref() == Some("0");
                     let likes = player.liked();
                     Shell {
+                        home_data: home::HomeData::load(&player),
                         tour,
                         player,
                         focus,
@@ -879,50 +925,109 @@ fn main() -> echovault_storage::Result<()> {
 }
 
 fn verify(frame: usize, window: &mut Window, cx: &mut Context<Shell>) {
+    cx.on_next_frame(window, move |s, w, cx| {
+        use Intent::*;
+        use Page::*;
+        #[cfg(feature = "snapshots")]
+        if matches!(frame, 1 | 14 | 34 | 62 | 73 | 80 | 92 | 99) {
+            let image = w.render_to_image().expect("fixture scene");
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+            image.save(dir.join(format!("p10-{frame}.png"))).unwrap();
+            image::imageops::thumbnail(&image, 800, 800 * image.height() / image.width())
+                .save(dir.join(format!("p10-{frame}-small.png")))
+                .unwrap();
+        }
+        match frame {
+            2 => {
+                assert_eq!(s.home_data.featured(), Some((1, 11)));
+                s.act(Play(0), w);
+            }
+            5 => s.act(Queue(1), w),
+            10 => s.act(Go(Library), w),
+            16 => s.act(Go(Artists), w),
+            22 => s.act(Go(Artist(0)), w),
+            25 => s.act(Go(Album(1)), w),
+            30 => {
+                s.act(Go(Search), w);
+                s.query = "distant".into();
+                s.request_search(false, cx);
+                s.query = "moon".into();
+                s.request_search(false, cx);
+            }
+            36 => s.act(Menu(2), w),
+            40 => {
+                s.act(Like(2), w);
+                s.act(Membership(2, None), w);
+                s.act(Go(Playlist(1)), w);
+                assert_eq!(s.filtered(), vec![2]);
+            }
+            46 => s.act(Go(Apple), w),
+            52 => s.act(Go(Profile), w),
+            58 => s.act(Go(Settings), w),
+            64 => {
+                s.act(Theme, w);
+                s.act(Locale, w);
+            }
+            70 => s.act(Go(Songs), w),
+            76 => s.act(Panel(echovault_desktop::Panel::Queue), w),
+            82 => s.act(Panel(echovault_desktop::Panel::Lyrics), w),
+            88 => s.act(Go(Immersive), w),
+            94 => s.act(Mini, w),
+            101 => {
+                assert_eq!(s.player.current(), Some(0));
+                assert_eq!(s.player.view.latest().queue.entries().len(), 2);
+                s.act(Mini, w);
+            }
+            112..
+                if !s.searching
+                    && s.player.view.latest().phase == Phase::Playing
+                    && s.player.view.latest().position.elapsed > Duration::ZERO =>
+            {
+                assert_eq!(s.matches, vec![2]);
+                s.act(Go(Home), w);
+                assert_eq!(s.home_data.featured(), Some((0, 0)));
+                s.act(Shelf(1, 2), w);
+                verify_shelf(0, 0, w, cx);
+                cx.notify();
+                return;
+            }
+            450 => panic!("fixture failed {:?}", s.player.view.latest().phase),
+            _ => {}
+        }
+        cx.notify();
+        verify(frame + 1, w, cx);
+    });
+}
+
+fn verify_shelf(stage: u8, frame: u32, window: &mut Window, cx: &mut Context<Shell>) {
     cx.on_next_frame(window,move|s,w,cx|{
- use Intent::*;
- use Page::*;
- #[cfg(feature="snapshots")]
- if matches!(frame, 1|14|34|62|73|80|92|99){
- let image=w.render_to_image().expect("fixture scene");
- let dir=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
- image.save(dir.join(format!("p10-{frame}.png"))).unwrap();
- image::imageops::thumbnail(&image,800,800*image.height()/image.width()).save(dir.join(format!("p10-{frame}-small.png"))).unwrap();
- }
- match frame{
- 2=>s.act(Play(0),w),
- 5=>s.act(Queue(1),w),
- 10=>s.act(Go(Library),w),
- 16=>s.act(Go(Artists),w),
- 22=>s.act(Go(Artist(0)),w),
- 25=>s.act(Go(Album(1)),w),
- 30=>{
-    s.act(Go(Search),w);
-    s.query="distant".into();
-    s.request_search(false,cx);
-    s.query="moon".into();
-    s.request_search(false,cx);
- },
- 36=>s.act(Menu(2),w),
- 40=>{s.act(Like(2),w);s.act(Membership(2,None),w);s.act(Go(Playlist(1)),w);assert_eq!(s.filtered(),vec![2]);},
- 46=>s.act(Go(Apple),w),
- 52=>s.act(Go(Profile),w),
- 58=>s.act(Go(Settings),w),
- 64=>{s.act(Theme,w);s.act(Locale,w);},
- 70=>s.act(Go(Songs),w),
- 76=>s.act(Panel(echovault_desktop::Panel::Queue),w),
- 82=>s.act(Panel(echovault_desktop::Panel::Lyrics),w),
- 88=>s.act(Go(Immersive),w),
- 94=>s.act(Mini,w),
- 101=>{assert_eq!(s.player.current(),Some(0));assert_eq!(s.player.view.latest().queue.entries().len(),2);s.act(Mini,w);},
- 112.. if !s.searching && s.player.view.latest().phase==Phase::Playing && s.player.view.latest().position.elapsed>Duration::ZERO=>{
- assert_eq!(s.matches,vec![2]);
- println!("PASS Home Library Artists Album Search Apple Settings EN JA panels mini scale={} phase={:?} elapsed={:?}",w.scale_factor(),s.player.view.latest().phase,s.player.view.latest().position.elapsed);
- w.remove_window();return;},
- 450=>panic!("fixture failed {:?}",s.player.view.latest().phase),
- _=>{}
- }
- cx.notify();
- verify(frame+1,w,cx);
- });
+        let snap=s.player.view.latest();
+        assert!(frame<800,"shelf stage {stage} {:?}",snap.phase);
+        let current=s.player.current();
+        let mut next=stage;
+        match (stage,current,snap.phase){
+            (0,Some(9),Phase::Playing)=>{
+                assert_eq!(snap.queue.entries().len(),12);
+                assert_eq!(snap.queue.entries()[0].edition.0,12);
+                s.act(Intent::Shelf(1,4),w);
+                next+=1;
+            }
+            (1,Some(7),Phase::Playing)=>{
+                assert_eq!(snap.queue.entries()[0].occurrence.0,3);
+                s.act(Intent::UndoQueue,w);next+=1;
+            }
+            (2,Some(0),Phase::Playing)=>{
+                assert_eq!(snap.queue.entries().len(),2);
+                s.act(Intent::Featured,w);next+=1;
+            }
+            (3,Some(0),Phase::Paused)=>{s.act(Intent::Featured,w);next+=1;}
+            (4,Some(0),Phase::Playing)=>{
+                println!("PASS Home Library Artists Album Search Apple Settings EN JA panels mini shelf reuse undo pause resume scale={}",w.scale_factor());
+                w.remove_window();return;
+            }
+            _=>{}
+        }
+        verify_shelf(next,frame+1,w,cx);
+        cx.notify();
+    });
 }

@@ -21,6 +21,20 @@ pub struct Queue {
 }
 
 impl Queue {
+    /// An entire shelf becomes visible in one revision, even for a large collection.
+    pub fn collection(items: Vec<Entry>, index: usize, repeat: Repeat) -> Option<Self> {
+        let mut seen = std::collections::HashSet::with_capacity(items.len());
+        if index >= items.len() || !items.iter().all(|e| seen.insert(e.occurrence)) {
+            return None;
+        }
+        Some(Self {
+            items,
+            cursor: Some(index),
+            repeat,
+            ..Self::default()
+        })
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.items
     }

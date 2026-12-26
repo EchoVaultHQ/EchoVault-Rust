@@ -46,6 +46,8 @@ impl Snapshot {
 #[derive(Debug, Clone)]
 pub enum Command {
     Play(Entry),
+    PlayQueue(Arc<Queue>),
+    Select(QueueEntryId),
     Enqueue(Entry),
     PlayNext(Entry),
     Previous,
@@ -88,6 +90,7 @@ pub struct Player<C, L, A> {
 
     generation: u64,
     scrobbled: bool,
+    pending_start: bool,
     output: Option<(Source, Session)>,
     paused: bool,
     state: Snapshot,
@@ -127,10 +130,21 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
 
                 generation: 0,
                 scrobbled: false,
+                pending_start: false,
                 output: None,
                 paused: false,
             },
         )
+    }
+
+    /// Play history counts actual starts and repeat-one, never seek or resume generations.
+    pub fn take_started(&mut self) -> Option<&Entry> {
+        if self.pending_start && self.state.phase == Phase::Playing {
+            self.pending_start = false;
+            self.state.entry.as_ref()
+        } else {
+            None
+        }
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -180,6 +194,18 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
     fn process(&mut self, command: Command) {
         match command {
             Command::Play(entry) => self.replace(entry),
+            Command::PlayQueue(queue) => {
+                if let Some(entry) = queue.selected()
+                    && self.switch(Some(entry.clone()))
+                {
+                    self.state.queue = queue;
+                }
+            }
+            Command::Select(id) => {
+                if let Some(index) = self.state.queue.index(id) {
+                    self.select(index);
+                }
+            }
             Command::Enqueue(entry) => self.insert(entry, false),
             Command::PlayNext(entry) => self.insert(entry, true),
             Command::Next => self.advance(false),
@@ -398,6 +424,7 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
             return false;
         }
         if !resuming {
+            self.pending_start = entry.is_some();
             self.scrobbled = false;
         }
         self.paused = false;

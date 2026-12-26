@@ -69,3 +69,35 @@ fn desktop_substring_preview() -> Result<()> {
     assert!(echovault_storage::library::matching_tracks(&path, "  ", 8)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn home_shelves_and_file_facts_survive_reopen() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("home.db");
+    let mut db = Library::open(&path)?;
+    let rows=(1..=16).map(|i|json!({"event":"library_file","path":root.join(format!("{i}.FLAC")),"size":12345,"tags":{"title":"test","bit_depth":24,"sample_rate":96000,"duration":123.4}})).collect::<Vec<_>>();
+    db.ingest(root, &rows, || false)?;
+    let [jump, added, top] = db.home_shelves()?;
+    assert!(jump.is_empty() && top.is_empty());
+    assert_eq!(added, (5..=16).rev().collect::<Vec<_>>());
+    for id in 1..=14 {
+        db.record_play(id)?;
+    }
+    db.record_play(12)?;
+    drop(db);
+    let db = Library::open(&path)?;
+    let [jump, _, top] = db.home_shelves()?;
+    assert_eq!((jump.len(), top.len(), top[0]), (6, 10, 12));
+    let audio = &db.search("test", 1, 0)?[0].audio;
+    assert_eq!(
+        (
+            audio.extension.as_str(),
+            audio.size,
+            audio.depth,
+            audio.rate
+        ),
+        ("flac", 12345, 24, 96000)
+    );
+    Ok(())
+}

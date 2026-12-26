@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P16 assessment complete, release blocked. Verified cb952ba and the local checkpoint “Record blocked release decision and isolate desktop-only dependencies”. No running jobs.
+**Current step** — P10 follow-up. Verified local checkpoint “Restore Home shelves, listening history and queue undo” after f2200eb. See evidence/P00-parity.md. Release blocked.
 
-**Next action** — Keep 2.x in place. For UI parity compare apps/desktop/src/surfaces.rs home and player_bar to pinned HomePage and player controls, then repeat --fixture --verify. P01/P05 require documented native Apple rights and authorized test access on both hosts. See the [remaining gates](evidence/P16-readiness.md).
+**Next action** — Compare PlayerBar and scrubber behavior to pinned source, implement in apps/desktop/src and verify --fixture --verify. No active jobs.
 
 ## Repository boundaries
 

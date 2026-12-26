@@ -13,6 +13,18 @@ pub struct Song {
     pub artist: String,
     pub album: String,
     pub duration: f64,
+    pub audio: AudioFacts,
+}
+
+/// Source metadata only. Renderer and output quality are tracked separately.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AudioFacts {
+    pub extension: String,
+    pub size: u64,
+    pub depth: u32,
+    pub rate: u32,
+    pub bitrate: u64,
+    pub enhanced: bool,
 }
 
 pub struct Library(pub(crate) Connection);
@@ -78,9 +90,9 @@ impl Library {
             .collect::<Vec<_>>()
             .join(" ");
         let sql = if terms.is_empty() {
-            "SELECT id,title,artist,album,duration FROM tracks WHERE ?1='' ORDER BY id LIMIT ?2 OFFSET ?3"
+            "SELECT id,title,artist,album,duration,file_path,file_size,bitDepth,sampleRate,bitrate,isEnhanced FROM tracks WHERE ?1='' ORDER BY id LIMIT ?2 OFFSET ?3"
         } else {
-            "SELECT id,t.title,t.artist,t.album,duration FROM (SELECT rowid AS hit FROM search WHERE search MATCH ?1 ORDER BY rowid LIMIT ?2 OFFSET ?3) page JOIN tracks t ON page.hit=t.id ORDER BY t.id"
+            "SELECT id,t.title,t.artist,t.album,duration,file_path,file_size,bitDepth,sampleRate,bitrate,isEnhanced FROM (SELECT rowid AS hit FROM search WHERE search MATCH ?1 ORDER BY rowid LIMIT ?2 OFFSET ?3) page JOIN tracks t ON page.hit=t.id ORDER BY t.id"
         };
         let mut stmt = self.0.prepare_cached(sql)?;
         Ok(stmt
@@ -91,9 +103,52 @@ impl Library {
                     artist: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     album: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     duration: r.get::<_, Option<f64>>(4)?.unwrap_or_default(),
+                    audio: AudioFacts {
+                        extension: Path::new(&r.get::<_, String>(5)?)
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .unwrap_or_default()
+                            .to_ascii_lowercase(),
+                        size: r.get::<_, Option<i64>>(6)?.unwrap_or_default().max(0) as u64,
+                        depth: r
+                            .get::<_, Option<i64>>(7)?
+                            .unwrap_or_default()
+                            .try_into()
+                            .unwrap_or_default(),
+                        rate: r
+                            .get::<_, Option<i64>>(8)?
+                            .unwrap_or_default()
+                            .try_into()
+                            .unwrap_or_default(),
+                        bitrate: r.get::<_, Option<i64>>(9)?.unwrap_or_default().max(0) as u64,
+                        enhanced: r.get::<_, Option<bool>>(10)?.unwrap_or_default(),
+                    },
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn record_play(&self, id: i64) -> Result<()> {
+        self.0.execute("UPDATE tracks SET noOfPlays=coalesce(noOfPlays,0)+1,last_played_at=datetime('now') WHERE id=?",[id])?;
+        Ok(())
+    }
+
+    /// Match the three 2.x Home queries, including the UI limit on recent additions.
+    pub fn home_shelves(&self) -> Result<[Vec<i64>; 3]> {
+        let ids = |sql: &str| -> Result<Vec<i64>> {
+            Ok(self
+                .0
+                .prepare_cached(sql)?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        Ok([
+            ids(
+                "SELECT id FROM tracks WHERE last_played_at IS NOT NULL ORDER BY last_played_at DESC,id LIMIT 6",
+            )?,
+            ids("SELECT id FROM tracks ORDER BY id DESC LIMIT 12")?,
+            ids("SELECT id FROM tracks WHERE noOfPlays>0 ORDER BY noOfPlays DESC,id LIMIT 10")?,
+        ])
     }
 
     pub fn covers(&self) -> Result<Vec<(i64, String)>> {
