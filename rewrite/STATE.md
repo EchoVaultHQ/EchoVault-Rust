@@ -1,12 +1,12 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P08.1 blocked after 4a4c76f. Read pinned schema.sql, index.js and migrations.js. cargo info rusqlite --offline failed to find the crate. Only rewrite/STATE.md changed.
+**Current step** — P08 Windows checkpoint. Cargo.lock, Cargo.toml and crates/storage. cargo test --locked --offline -p echovault-storage and strict Clippy passed.
 
-**Next action** — Await approval for rusqlite with backup and bundled SQLite and required Cargo dependencies. Then add crates/storage, lock dependencies and generate disposable 2.x fixtures under target. No live profiles.
+**Next action** — Read P09 and inspect engine scan events. No active job.
 
 ## Repository boundaries
 
-- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. P00 used an existing Node SQLite prebuild. P08 Rust bindings are absent. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. Windows SDK x64 required components restored under target/windows-sdk-x64 with approval. User approved Windows x64 engine 0.1.0-beta.2 only, verified in target/engine. No further software approved. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
+- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. P00 used an existing Node SQLite prebuild. P08 Rust bindings are absent. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. Windows SDK x64 required components restored under target/windows-sdk-x64 with approval. User approved Windows x64 engine 0.1.0-beta.2 only, verified in target/engine. User approved rusqlite, bundled SQLite and routine necessary software from official vendors and well-known registries. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
 
 | Role | Location and revision |
 |---|---|
@@ -14,7 +14,7 @@
 | Read-only reference | Sibling `../EchoVault`, version 2.10.11-beta at `cbc6a4c9d99c707e72f3c81298f46ade6ca03635` |
 | Planning provenance | Adapted from EchoVault planning commit `179fd14`. The old branch and its checkpoint have no authority over this checkout. |
 
-- Never push to main. No other push unless explicitly requested. No dependency installation without explicit approval, even in temporary directories. No automatic downloads or toolchain upgrades.
+- Never push to main. No other push unless explicitly requested. Keep installs within user-approved scope. No automatic downloads or toolchain upgrades.
 - Codex owns all work and verification. Follow [PLAN.md](PLAN.md) in order. [ARCHITECTURE.md](ARCHITECTURE.md) describes the target. Keep Apple Music and local playback together.
 - Windows Git fallback is `C:\Program Files\Git\cmd\git.exe`. An empty remote can show a missing upstream until publication. No push or upstream repair is needed.
 - Before this handoff the earlier session probed tools and ran a temporary, reduced npm install with scripts disabled under `%TEMP%\echovault-p00-cbc6a4c`. It ended with 215 packages added outside both checkouts. The exported manifest was modified there. Do not treat that copy as the reference or its dependencies as a tested baseline. No Vitest or application tests ran.
@@ -31,7 +31,7 @@
 | P05 | Blocked | [Five offline tests](evidence/P05-apple.md). Real auth, catalog and native renderer unavailable on Windows and Linux. |
 | P06 | Core verified | 15 core tests, shared full/mini snapshot API, simulated GPUI consumer, paused recovery and scrobble guard. Final UI and live reporting untested. |
 | P07 | Partial | [Audio evidence](evidence/P07-audio.md). Windows engine transition passed. Hardware and native Apple gates open. |
-| P08 | Blocked on approval | No rusqlite or libsqlite3-sys in Cargo.lock or local registry. Pinned schema has eight tables. Include startup fields for played time, file size/hash, enhancement and folder scan, plus optional runtime format, loudness, gain/peak and mtime fields. No migration run. |
+| P08 | Windows fixtures passed | Six tests, including WAL, child exit, rollback, disk preflight and export-preferences stdin. Memory backup scales with DB size. Pending jobs excluded. Disposable browser JSON and SQLite reopen tested, full 2.x app launch untested. |
 | P09 | Pending | Library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |
