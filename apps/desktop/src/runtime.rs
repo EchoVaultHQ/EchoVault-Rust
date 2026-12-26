@@ -26,6 +26,9 @@ impl Clock for Timer {
 }
 
 pub struct Runtime {
+    pub db: Library,
+    pub images: std::collections::HashMap<i64, std::sync::Arc<gpui::RenderImage>>,
+    pub lyrics: std::collections::HashMap<i64, Vec<(u64, String)>>,
     pub songs: Vec<Song>,
     pub view: PlaybackView,
     pub port: Port,
@@ -71,7 +74,7 @@ impl Runtime {
         let dir = work.path();
         let mut db = Library::open(&dir.join("library.sqlite"))?;
         let mut paths = vec![];
-        let songs = if fixture {
+        let songs: Vec<Song> = if fixture {
             let file = dir.join("silence.wav");
             silence(&file)?;
             [
@@ -149,6 +152,54 @@ impl Runtime {
         } else {
             vec![]
         };
+        if fixture {
+            let rows=songs.iter().map(|s|serde_json::json!({"event":"library_file","path":dir.join(format!("{}.wav",s.id)),"tags":{"title":s.title,"artist":s.artist,"album":s.album}})).collect::<Vec<_>>();
+            db.ingest(dir, &rows, || false)?;
+        }
+        let mut images = std::collections::HashMap::new();
+        let mut lyrics = std::collections::HashMap::new();
+        let mut cache = echovault_desktop::services::Cache::new(8 << 20);
+        let covers_root = dir.join("covers").canonicalize().ok();
+        for (id, file) in db.covers()? {
+            let Ok(file) = PathBuf::from(file).canonicalize() else {
+                continue;
+            };
+            if !covers_root
+                .as_ref()
+                .is_some_and(|root| file.starts_with(root))
+                || file.metadata()?.len() > 8 << 20
+            {
+                continue;
+            }
+            let Ok(bytes) = fs::read(file) else { continue };
+            let key =
+                echovault_desktop::services::Key(SourceId::Local { content: id as u64 }, 0, 192);
+            if let Some(art) = cache.load(key, &bytes, 0) {
+                let mut pixels = art.pixels.clone();
+                for p in pixels.pixels_mut() {
+                    p.0.swap(0, 2);
+                }
+                images.insert(
+                    id,
+                    Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)])),
+                );
+            }
+        }
+        if !fixture {
+            for (id, path) in paths.iter().take(128) {
+                let sidecar = path.with_extension("lrc");
+                if sidecar.is_symlink()
+                    || !sidecar
+                        .metadata()
+                        .is_ok_and(|m| m.is_file() && m.len() <= 65536)
+                {
+                    continue;
+                }
+                if let Ok(text) = fs::read_to_string(sidecar) {
+                    lyrics.insert(*id as i64, echovault_desktop::services::lyrics(&text));
+                }
+            }
+        }
         let local = NativeTransport::new(binary, dir.to_owned(), move |id| {
             paths.iter().find(|p| p.0 == id).map(|p| p.1.clone())
         });
@@ -167,6 +218,9 @@ impl Runtime {
             owner.drain();
         });
         Ok(Self {
+            images,
+            lyrics,
+            db,
             songs,
             view,
             port,

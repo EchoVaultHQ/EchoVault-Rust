@@ -47,6 +47,25 @@ impl Saved {
 }
 
 impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
+    /// Reserve at most one submission per occurrence after opt-in and session checks.
+    pub fn claim_listen(
+        &mut self,
+        session: Session,
+        enabled: bool,
+        authorized: bool,
+        artist: &str,
+        title: &str,
+        duration: std::time::Duration,
+    ) -> bool {
+        enabled
+            && authorized
+            && !artist.trim().is_empty()
+            && !title.trim().is_empty()
+            && duration.as_secs_f64() > 30.0
+            && self.state.position.elapsed
+                >= (duration / 2).min(std::time::Duration::from_secs(240))
+            && self.claim_scrobble(session)
+    }
     /// The reporting service calls this only after the listening threshold.
     pub fn claim_scrobble(&mut self, session: Session) -> bool {
         if self.state.session != Some(session)

@@ -15,7 +15,7 @@ pub struct Song {
     pub duration: f64,
 }
 
-pub struct Library(Connection);
+pub struct Library(pub(crate) Connection);
 
 impl Library {
     pub fn open(path: &Path) -> Result<Self> {
@@ -23,7 +23,7 @@ impl Library {
         db.busy_timeout(Duration::from_secs(2))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 2 {
+        if version > 3 {
             return Err("newer schema".into());
         }
         if version < 2 {
@@ -46,6 +46,9 @@ impl Library {
  CREATE UNIQUE INDEX pinned ON links(track) WHERE preferred=1;
  PRAGMA user_version=2;")?;
             tx.commit()?;
+        }
+        if version < 3 {
+            crate::playlist::upgrade(&mut db)?;
         }
         Ok(Self(db))
     }
@@ -76,6 +79,9 @@ impl Library {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn covers(&self) -> Result<Vec<(i64, String)>> {
+        Ok(self.0.prepare("SELECT id,cover FROM tracks WHERE cover IS NOT NULL AND cover!='' ORDER BY id LIMIT 128")?.query_map([],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
     pub fn paths(&self, id: i64) -> Result<Vec<PathBuf>> {
         Ok(self.0.prepare_cached("SELECT file_path FROM tracks WHERE id=?1 UNION ALL SELECT file_path FROM track_locations WHERE track_id=?1")?.query_map([id],|r|Ok(PathBuf::from(r.get::<_,String>(0)?)))?.collect::<rusqlite::Result<_>>()?)
     }

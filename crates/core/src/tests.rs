@@ -569,3 +569,24 @@ fn apple_rejects_local_dsp_and_ignores_late_device_reports() {
     assert_eq!(p.state.session, Some(apple));
     assert_eq!(p.state.phase, Phase::Playing);
 }
+
+#[test]
+fn opt_in_listen_per_occurrence() {
+    let (tx, mut p) = setup();
+    run(&tx, &mut p, [login(), Play(entry(1)), Enqueue(entry(2))]);
+    for _ in 0..2 {
+        let s = playing(&tx, &mut p);
+        let duration = Duration::from_secs(680);
+        assert!(!p.claim_listen(s, true, true, "A", "B", duration));
+        run(
+            &tx,
+            &mut p,
+            [Report(s, Event::Position(Duration::from_secs(240)))],
+        );
+        assert!(!p.claim_listen(s, false, true, "A", "B", duration));
+        assert!(!p.claim_listen(s, true, false, "A", "B", duration));
+        assert!(p.claim_listen(s, true, true, "A", "B", duration));
+        assert!(!p.claim_listen(s, true, true, "A", "B", duration));
+        run(&tx, &mut p, [Next]);
+    }
+}

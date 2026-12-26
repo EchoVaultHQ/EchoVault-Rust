@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P10 Windows fixture checkpoint after e79ff2e. Desktop snapshots build and --fixture --verify passed after slider and row fixes (target/p10-ui.log).
+**Current step** — P11 checkpoint. Core, storage, apple-music and desktop. Workspace Clippy clean and snapshots build passed after tour addition.
 
-**Next action** — Read P11. Keep visual parity open.
+**Next action** — Read P12 and inspect runtime approval scope.
 
 ## Repository boundaries
 
@@ -34,7 +34,8 @@
 | P08 | Windows fixtures passed | Six tests, including WAL, child exit, rollback, disk preflight and export-preferences stdin. Memory backup scales with DB size. Pending jobs excluded. Disposable browser JSON and SQLite reopen tested, full 2.x app launch untested. |
 | P09 | Partial | Windows debug 100k ingest 4.61s, 159 searches p50 3.67 ms p95 5.18 ms max 5.56 ms, 28 position reports max delta 120 ms. Apple simulated. OS watcher, changed-hash reconciliation and combined production UI open. |
 | P10 | Partial | [Windows captures and gaps](evidence/P00-parity.md#p10-windows-fixture-checkpoint). One player across modes, 1.5 scale. |
-| P11–P13 | Pending | Services and desktop parity |
+| P11 | Partial | 60 workspace tests, 5 native excluded. Picker smoke, SQLite profile and membership, simulated reconciliation, cache and LRC, consent and dedup tested. UI uses disposable profile, first 128 art and lyric candidates. Live Last.fm, Apple edits, full settings, tour persistence and artwork lifecycle open. |
+| P12–P13 | Pending | Background services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |
 
 **Open release requirement** — Full native Apple Music lossless subscription playback on Windows x64 and Linux x64 without WSL or the official app is unverified. Catalog access, synthetic tests and AAC playback cannot close this gate. Track each platform separately.

@@ -21,6 +21,7 @@ enum Page {
     Enhance,
     Media,
     Liked,
+    Playlist(i64),
     Settings,
     Profile,
     Immersive,
@@ -37,9 +38,12 @@ enum Intent {
     Panel(Panel),
     Theme,
     Locale,
+    Motion,
+    Tour(Option<usize>),
     Menu(usize),
     Queue(usize),
     Like(usize),
+    Membership(usize, Option<i64>),
     Mini,
     Volume(u16),
     Seek(u64),
@@ -56,6 +60,7 @@ struct Shell {
     ja: bool,
     mini: bool,
     scanning: bool,
+    tour: Option<usize>,
     menu: Option<usize>,
     likes: Vec<usize>,
     art: Vec<Arc<RenderImage>>,
@@ -137,10 +142,21 @@ impl Shell {
             .child(s.into())
     }
     fn cover(&self, index: usize, side: f32) -> impl IntoElement + use<> {
-        img(self.art[index % self.art.len()].clone())
-            .size(px(side))
-            .rounded(px((side / 10.).min(16.)))
-            .flex_none()
+        img(self
+            .player
+            .images
+            .get(&self.player.songs[index].id)
+            .unwrap_or(
+                &self.art[if self.player.fixture {
+                    index % self.art.len()
+                } else {
+                    0
+                }],
+            )
+            .clone())
+        .size(px(side))
+        .rounded(px((side / 10.).min(16.)))
+        .flex_none()
     }
     fn button(
         &self,
@@ -220,8 +236,55 @@ impl Shell {
             Panel(p) => self.layout.toggle(p),
             Theme => self.light = !self.light,
             Locale => self.ja = !self.ja,
+            Tour(n) => {
+                self.tour = n.filter(|v| *v < 9);
+                if n == Some(9) {
+                    self.act(Go(Page::Media), w);
+                }
+            }
+            Motion => self.layout.reduced_motion = !self.layout.reduced_motion,
             Menu(i) => self.menu = Some(i),
+            Membership(i, target) => {
+                let db = &self.player.db;
+                let result = (|| -> echovault_storage::Result<()> {
+                    let id = if let Some(id) = target {
+                        id
+                    } else {
+                        db.create_list(&format!(
+                            "{} {}",
+                            self.tr("New Playlist", "新規プレイリスト"),
+                            db.playlists()?.len() + 1
+                        ))?
+                    };
+                    let source = echovault_domain::SourceId::Local {
+                        content: self.player.songs[i].id as u64,
+                    };
+                    let account = echovault_domain::Account::SignedOut;
+                    if let Some((n, _)) = db
+                        .members(id, &account)?
+                        .into_iter()
+                        .find(|(_, s)| s == &source)
+                    {
+                        db.remove_member(id, n, &account)?;
+                    } else {
+                        db.add(id, &source, &account, false)?;
+                    }
+                    Ok(())
+                })();
+                if result.is_err() {
+                    self.player.error = Some("Playlist update failed".into());
+                }
+            }
             Like(i) => {
+                if self
+                    .player
+                    .db
+                    .like(self.player.songs[i].id, !self.likes.contains(&i))
+                    .is_err()
+                {
+                    self.player.error = Some("Like failed".into());
+                    return;
+                }
                 if self.likes.contains(&i) {
                     self.likes.retain(|&n| n != i)
                 } else {
@@ -244,6 +307,7 @@ impl Shell {
             "k" if k.modifiers.control || k.modifiers.platform => Intent::Go(Page::Search),
             "left" if k.modifiers.alt => Intent::Back,
             "right" if k.modifiers.alt => Intent::Forward,
+            "escape" if self.tour.is_some() => Intent::Tour(None),
             "escape" if self.menu.is_some() => {
                 self.menu = None;
                 cx.notify();
@@ -342,6 +406,22 @@ impl Shell {
                     }),
             );
         }
+        for p in self
+            .player
+            .db
+            .playlists()
+            .unwrap_or_default()
+            .into_iter()
+            .take(4)
+        {
+            rail = rail.child(
+                self.button(("playlist", p.id as usize), Intent::Go(Playlist(p.id)), cx)
+                    .size(px(40.))
+                    .rounded_md()
+                    .bg(self.color(2))
+                    .child(p.name.chars().take(2).collect::<String>()),
+            );
+        }
         rail.child(div().flex_1())
             .child(self.icon("queue", "", Intent::Panel(Panel::Queue), cx))
     }
@@ -372,7 +452,7 @@ impl Render for Shell {
                             .child(self.heading(song.title.clone(), 36.))
                             .child(self.note(song.artist.clone())),
                     )
-                    .child(self.note(self.tr("No lyrics available", "歌詞がありません")));
+                    .child(self.lyric_lines(i, cx));
             }
             return root
                 .child(
@@ -413,6 +493,27 @@ impl Render for Shell {
                     .top_8()
                     .p_3()
                     .w(px(208.))
+                    .child(
+                        self.button("new-list", Intent::Membership(i, None), cx)
+                            .h(px(36.))
+                            .child(self.tr("+ New Playlist", "＋ 新規プレイリスト")),
+                    )
+                    .children(
+                        self.player
+                            .db
+                            .playlists()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|p| {
+                                self.button(
+                                    ("member", p.id as usize),
+                                    Intent::Membership(i, Some(p.id)),
+                                    cx,
+                                )
+                                .h(px(34.))
+                                .child(p.name)
+                            }),
+                    )
                     .gap_2()
                     .child(
                         self.button("queue-entry", Intent::Queue(i), cx)
@@ -428,6 +529,55 @@ impl Render for Shell {
                         self.button("show-album", Intent::Go(Page::Album(i)), cx)
                             .h(px(38.))
                             .child(self.tr("Go to album", "アルバムへ")),
+                    ),
+            );
+        }
+        if let Some(n) = self.tour {
+            let steps = [
+                ("Welcome to EchoVault", "EchoVault へようこそ"),
+                ("Add your music folders", "音楽フォルダを追加"),
+                ("Enhance", "音質向上"),
+                ("Browse your library", "ライブラリを見る"),
+                ("Create playlists", "プレイリストを作成"),
+                ("Control playback", "再生を操作"),
+                ("Sound settings", "サウンド設定"),
+                ("Audio engine", "オーディオエンジン"),
+                ("Ready to listen", "再生の準備ができました"),
+            ];
+            let (en, ja) = steps[n];
+            middle = middle.child(
+                row()
+                    .absolute()
+                    .size_full()
+                    .justify_center()
+                    .bg(rgba(0x00000099))
+                    .child(
+                        self.card()
+                            .w(px(380.))
+                            .p_6()
+                            .gap_5()
+                            .child(self.note(format!("{} / 9", n + 1)))
+                            .child(self.heading(self.tr(en, ja), 26.))
+                            .child(
+                                row()
+                                    .justify_between()
+                                    .child(
+                                        self.button("skip", Intent::Tour(None), cx)
+                                            .child(self.tr("Skip", "スキップ")),
+                                    )
+                                    .child(
+                                        self.button("continue-tour", Intent::Tour(Some(n + 1)), cx)
+                                            .bg(self.color(4))
+                                            .text_color(self.color(0))
+                                            .px_4()
+                                            .py_2()
+                                            .child(if n == 8 {
+                                                self.tr("Add folder", "フォルダを追加")
+                                            } else {
+                                                self.tr("Next", "次へ")
+                                            }),
+                                    ),
+                            ),
                     ),
             );
         }
@@ -490,6 +640,7 @@ fn main() -> echovault_storage::Result<()> {
                     })
                     .detach();
                     Shell {
+                        tour: player.songs.is_empty().then_some(0),
                         player,
                         focus,
                         page: Page::Home,
@@ -534,7 +685,7 @@ fn verify(frame: usize, window: &mut Window, cx: &mut Context<Shell>) {
  25=>s.act(Go(Album(1)),w),
  30=>{s.act(Go(Search),w);s.query="moon".into();assert_eq!(s.filtered(),vec![2]);},
  36=>s.act(Menu(2),w),
- 40=>s.act(Like(2),w),
+ 40=>{s.act(Like(2),w);s.act(Membership(2,None),w);s.act(Go(Playlist(1)),w);assert_eq!(s.filtered(),vec![2]);},
  46=>s.act(Go(Apple),w),
  52=>s.act(Go(Profile),w),
  58=>s.act(Go(Settings),w),

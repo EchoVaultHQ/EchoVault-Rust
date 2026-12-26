@@ -13,7 +13,7 @@ gpui_platform = { version = "=0.3.0", optional = true, features = ["wayland", "x
 
 [features]
 snapshots = ["desktop", "gpui_platform/test-support", "image/png"]
-desktop = ["dep:image", "dep:gpui", "dep:gpui_platform"]
+desktop = ["dep:image","image/png","image/jpeg", "dep:gpui", "dep:gpui_platform"]
 
 [[example]]
 name = "grid_probe"

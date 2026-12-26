@@ -2,6 +2,23 @@ use super::*;
 use jiff::Zoned;
 impl Shell {
     pub(super) fn filtered(&self) -> Vec<usize> {
+        if let Page::Playlist(id) = self.page {
+            return self
+                .player
+                .db
+                .members(id, &echovault_domain::Account::SignedOut)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(_, s)| match s {
+                    echovault_domain::SourceId::Local { content } => self
+                        .player
+                        .songs
+                        .iter()
+                        .position(|s| s.id as u64 == content),
+                    _ => None,
+                })
+                .collect();
+        }
         let q = self.query.to_lowercase();
         self.player
             .songs
@@ -213,6 +230,15 @@ impl Shell {
         use Page::*;
         let songs = &self.player.songs;
         let title = match self.page {
+            Playlist(id) => self
+                .player
+                .db
+                .playlists()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name)
+                .unwrap_or_default(),
             Library => self.tr("Library", "ライブラリ").into(),
             Artists => self.tr("Artists", "アーティスト").into(),
             Artist(i) => songs[i].artist.clone(),
@@ -362,7 +388,7 @@ impl Shell {
         use Page::*;
         let page = match self.page {
             Home => self.home(width, cx),
-            Library | Songs | Artists | Artist(_) | Album(_) | Search | Liked => {
+            Library | Songs | Artists | Artist(_) | Album(_) | Search | Liked | Playlist(_) => {
                 return self.collection(width, cx);
             }
             Apple => col()
@@ -411,6 +437,13 @@ impl Shell {
                     col()
                         .gap_4()
                         .child(self.heading(self.tr("Appearance", "外観"), 32.))
+                        .child(self.button("motion", Intent::Motion, cx).h(px(40.)).child(
+                            if self.layout.reduced_motion {
+                                self.tr("Reduced motion", "視差効果を減らす")
+                            } else {
+                                self.tr("Motion", "モーション")
+                            },
+                        ))
                         .child(
                             self.card()
                                 .p_4()
@@ -437,6 +470,33 @@ impl Shell {
                 .p_6()
                 .child(page.flex_none()),
         )
+    }
+    pub(super) fn lyric_lines(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let Some(lines) = self
+            .player
+            .lyrics
+            .get(&self.player.songs[i].id)
+            .filter(|l| !l.is_empty())
+        else {
+            return self.note(self.tr("No lyrics available", "歌詞がありません"));
+        };
+        let now = self.player.view.latest().position.elapsed.as_millis() as u64;
+        let current = lines.partition_point(|(ms, _)| *ms <= now);
+        let mut body = col().gap_2().flex_1().min_w_0();
+        for (n, (ms, text)) in lines
+            .iter()
+            .enumerate()
+            .skip(current.saturating_sub(3))
+            .take(6)
+        {
+            body = body.child(
+                self.button(("line", n), Intent::Seek(*ms), cx)
+                    .justify_start()
+                    .text_color(self.color(if current == n + 1 { 4 } else { 5 }))
+                    .child(self.heading(text.clone(), 19.)),
+            );
+        }
+        body
     }
     pub(super) fn panel(&self, p: Panel, cx: &mut Context<Self>) -> Div {
         let mut pane = self.card().w(px(380.)).h_full().p_4().gap_3().child(
@@ -478,7 +538,7 @@ impl Shell {
                 .child(self.heading(self.player.songs[i].title.clone(), 28.))
                 .child(self.note(self.player.songs[i].artist.clone()));
             if p == Panel::Lyrics {
-                pane = pane.child(self.note(self.tr("No lyrics available", "歌詞がありません")));
+                pane = pane.child(self.lyric_lines(i, cx));
             }
         }
         pane

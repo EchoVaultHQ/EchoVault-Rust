@@ -285,5 +285,6 @@ fn import(
 }
 
 pub mod library;
+pub mod playlist;
 #[cfg(test)]
 mod tests;

@@ -203,3 +203,4 @@ impl Transport for UnsupportedTransport {
 pub mod search;
 #[cfg(test)]
 mod tests;
+pub mod writes;
