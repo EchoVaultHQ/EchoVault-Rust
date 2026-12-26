@@ -284,5 +284,6 @@ fn import(
     Ok(report)
 }
 
+pub mod library;
 #[cfg(test)]
 mod tests;

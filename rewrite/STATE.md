@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P08 Windows checkpoint. Cargo.lock, Cargo.toml and crates/storage. cargo test --locked --offline -p echovault-storage and strict Clippy passed.
+**Current step** — P09 storage, apple-music and engine tests. 13 offline and 5 native passed including real scan to index. Clippy clean. See target/p09-bench.log.
 
-**Next action** — Read P09 and inspect engine scan events. No active job.
+**Next action** — Read P10. Keep simulated and real playback separate.
 
 ## Repository boundaries
 
@@ -32,7 +32,7 @@
 | P06 | Core verified | 15 core tests, shared full/mini snapshot API, simulated GPUI consumer, paused recovery and scrobble guard. Final UI and live reporting untested. |
 | P07 | Partial | [Audio evidence](evidence/P07-audio.md). Windows engine transition passed. Hardware and native Apple gates open. |
 | P08 | Windows fixtures passed | Six tests, including WAL, child exit, rollback, disk preflight and export-preferences stdin. Memory backup scales with DB size. Pending jobs excluded. Disposable browser JSON and SQLite reopen tested, full 2.x app launch untested. |
-| P09 | Pending | Library tests |
+| P09 | Partial | Windows debug 100k ingest 4.61s, 159 searches p50 3.67 ms p95 5.18 ms max 5.56 ms, 28 position reports max delta 120 ms. Apple simulated. OS watcher, changed-hash reconciliation and combined production UI open. |
 | P10–P13 | Pending | UI, services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |
 

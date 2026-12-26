@@ -1176,6 +1176,7 @@ dependencies = [
  "echovault-core",
  "echovault-domain",
  "echovault-providers",
+ "echovault-storage",
  "serde_json",
 ]
 
@@ -1190,6 +1191,7 @@ dependencies = [
 name = "echovault-storage"
 version = "0.1.0"
 dependencies = [
+ "echovault-domain",
  "fs4",
  "rusqlite",
  "serde_json",

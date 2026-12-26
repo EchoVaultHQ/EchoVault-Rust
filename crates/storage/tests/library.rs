@@ -1,0 +1,55 @@
+use echovault_domain::SourceId;
+use echovault_storage::{Result, library::*};
+use serde_json::json;
+use std::path::Path;
+#[test]
+fn scans_and_editions() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut db = Library::open(Path::new(":memory:"))?;
+    let row = |name: &str, hash: &str, title: &str| json!({"event":"library_file","path":root.join(name),"size":12,"mtime_ms":123,"hash":hash,"tags":{"title":title,"isrc":"same","artist":"作者"}});
+    let mut rows = vec![
+        row("one/a", "a", "Song"),
+        row("two/b", "a", "Song"),
+        row("two/c", "b", "Song Explicit"),
+        row("three/d", "c", "Song Clean"),
+        row("four/e", "d", "Song Remaster"),
+    ];
+    db.ingest(root, &rows, || false)?;
+    rows[0]["unchanged"] = json!(true);
+    db.ingest(root, &rows, || false)?;
+    db.ingest(root, &[row("renamed", "a", "Song")], || false)?;
+    assert_eq!(db.paths(1)?.len(), 3);
+    assert_eq!(db.search("Son", 100, 0)?.len(), 4);
+    assert_eq!(db.search("作者", 2, 2)?.len(), 2);
+    let mut bad = row("broken", "z", "X");
+    bad["tags"] = json!(null);
+    db.ingest(root, &[bad], || false)?;
+    assert_eq!(db.search("broken", 1, 0)?.len(), 1);
+    assert!(
+        db.ingest(root, &[row("one/a", "different", "X")], || false)
+            .is_err()
+    );
+    assert!(db.ingest(root, &rows, || true).is_err());
+    assert!(
+        db.ingest(root, &[row("../escape", "q", "X")], || false)
+            .is_err()
+    );
+    assert_eq!(db.search("", 100, 0)?.len(), 5);
+    let source = SourceId::Catalog {
+        storefront: "jp".into(),
+        song: "example".into(),
+    };
+    db.link(1, &source, "user confirmed edition", true)?;
+    assert!(db.link(2, &source, "different master", true).is_err());
+    assert_eq!(db.pin(1)?, Some(source.clone()));
+    db.unlink(&source)?;
+    assert_eq!(db.pin(1)?, None);
+    let mut watcher = WatchBatch::default();
+    for i in 0..500 {
+        watcher.dirty(root.join("one").join(i.to_string()));
+    }
+    watcher.dirty(root.join("one"));
+    watcher.dirty(root.join("one-other"));
+    assert_eq!(watcher.take().len(), 2);
+    Ok(())
+}

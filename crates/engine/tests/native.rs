@@ -52,6 +52,7 @@ fn smoke(mode: Mode) {
     let mut player = Engine::start(&binary, work, mode).expect("handshake");
     println!("mode={mode:?} phase4={}", player.phase4);
     let mut files = 0;
+    let mut index = echovault_storage::library::Library::open(&work.join("scan.db")).unwrap();
     library_scan(
         &binary,
         work,
@@ -61,6 +62,9 @@ fn smoke(mode: Mode) {
         |data| {
             if data["event"] == "library_file" {
                 files += 1;
+                index
+                    .ingest(&library, std::slice::from_ref(&data), || false)
+                    .unwrap();
                 println!(
                     "scan sample_rate={} bits={}",
                     data["tags"]["sample_rate"], data["tags"]["bit_depth"]
@@ -71,6 +75,8 @@ fn smoke(mode: Mode) {
     )
     .expect("scan");
     assert_eq!(files, 1);
+    assert_eq!(index.paths(1).unwrap(), vec![track.clone()]);
+    drop(index);
     let mut output = false;
     let mut position = false;
     for cmd in [
@@ -280,4 +286,77 @@ fn queued_local_transition() {
     engine.request(Command::Stop, |_| {}).unwrap();
     engine.shutdown().unwrap();
     assert_eq!(changes, 2);
+}
+
+#[test]
+#[ignore = "100k fixture and pinned engine with default device"]
+fn search_during_playback() {
+    use std::time::Instant;
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .canonicalize()
+        .unwrap();
+    let binary = target.join(if cfg!(windows) {
+        "engine/echovault-engine-win32-x64.exe"
+    } else {
+        "engine/echovault-engine-linux-x64"
+    });
+    let dir = target.join(format!("engine-search-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let fixture = Fixture(dir);
+    let root = &fixture.0;
+    let mut db = echovault_storage::library::Library::open(&root.join("library.db")).unwrap();
+    let started = Instant::now();
+    for block in 0..400 {
+        let rows:Vec<_>=(block*250..block*250+250).map(|i|serde_json::json!({"event":"library_file","path":root.join(format!("{i}.wav")),"hash":i.to_string(),"tags":{"title":format!("Rain track{i}"),"artist":"音楽"}})).collect();
+        db.ingest(root, &rows, || false).unwrap();
+    }
+    println!("100k ingest {:?}", started.elapsed());
+    let file = root.join("silence.wav");
+    fs::write(&file, silence(48000)).unwrap();
+    let mut engine = Engine::start(&binary, root, Mode::Playback).unwrap();
+    engine
+        .request(Command::Load(file.to_str().unwrap()), |_| {})
+        .unwrap();
+    engine.request(Command::Play, |_| {}).unwrap();
+    let mut samples = vec![];
+    let mut positions = vec![];
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        while let Some(ev) = engine.poll().unwrap() {
+            assert_ne!(ev["event"], "error");
+            if let Some(ms) = ev["position_ms"].as_u64() {
+                positions.push(ms);
+            }
+        }
+        if !positions.is_empty() {
+            let query = if samples.len() % 2 == 0 {
+                "rain"
+            } else {
+                "track99"
+            };
+            let now = Instant::now();
+            assert_eq!(db.search(query, 50, 0).unwrap().len(), 50);
+            samples.push(now.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    engine.request(Command::Stop, |_| {}).unwrap();
+    engine.shutdown().unwrap();
+    samples.sort();
+    assert!(samples.len() > 10 && positions.len() > 10);
+    let gap = positions
+        .windows(2)
+        .map(|pair| pair[1].saturating_sub(pair[0]))
+        .max()
+        .unwrap();
+    println!(
+        "{} queries p50 {:?} p95 {:?} max {:?}, {} positions max delta {gap} ms",
+        samples.len(),
+        samples[samples.len() / 2],
+        samples[samples.len() * 95 / 100],
+        samples.last().unwrap(),
+        positions.len()
+    );
+    assert!(positions.last().unwrap() > &2000 && gap < 500);
 }

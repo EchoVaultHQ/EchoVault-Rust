@@ -200,5 +200,6 @@ impl Transport for UnsupportedTransport {
     }
 }
 
+pub mod search;
 #[cfg(test)]
 mod tests;

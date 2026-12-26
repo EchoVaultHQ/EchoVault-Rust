@@ -1,0 +1,201 @@
+use super::*;
+use echovault_domain::SourceId;
+use rusqlite::OptionalExtension;
+use std::{
+    collections::BTreeSet,
+    path::{Component, PathBuf},
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Song {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration: f64,
+}
+
+pub struct Library(Connection);
+
+impl Library {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(2))?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > 2 {
+            return Err("newer schema".into());
+        }
+        if version < 2 {
+            let tx = db.transaction()?;
+            if version == 0 {
+                tx.execute_batch(SCHEMA)?;
+            }
+            tx.execute_batch("CREATE INDEX IF NOT EXISTS content ON tracks(content_hash);
+ CREATE INDEX IF NOT EXISTS locations ON track_locations(track_id);
+ CREATE VIRTUAL TABLE search USING fts5(title,artist,album,content='tracks',content_rowid='id',prefix='2 3');
+ INSERT INTO search(search) VALUES('rebuild');
+ CREATE TRIGGER index_add AFTER INSERT ON tracks BEGIN
+ INSERT INTO search(rowid,title,artist,album) VALUES(new.id,new.title,new.artist,new.album); END;
+ CREATE TRIGGER index_drop AFTER DELETE ON tracks BEGIN
+ INSERT INTO search(search,rowid,title,artist,album) VALUES('delete',old.id,old.title,old.artist,old.album); END;
+ CREATE TRIGGER index_change AFTER UPDATE OF title,artist,album ON tracks BEGIN
+ INSERT INTO search(search,rowid,title,artist,album) VALUES('delete',old.id,old.title,old.artist,old.album);
+ INSERT INTO search(rowid,title,artist,album) VALUES(new.id,new.title,new.artist,new.album); END;
+ CREATE TABLE links(track INTEGER REFERENCES tracks,source TEXT UNIQUE,reason TEXT NOT NULL,preferred INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(track,source)) STRICT;
+ CREATE UNIQUE INDEX pinned ON links(track) WHERE preferred=1;
+ PRAGMA user_version=2;")?;
+            tx.commit()?;
+        }
+        Ok(Self(db))
+    }
+
+    pub fn search(&self, query: &str, limit: u32, offset: u32) -> Result<Vec<Song>> {
+        let terms = query
+            .split_whitespace()
+            .take(12)
+            .map(|s| format!("\"{}\"*", s.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let sql = if terms.is_empty() {
+            "SELECT id,title,artist,album,duration FROM tracks WHERE ?1='' ORDER BY id LIMIT ?2 OFFSET ?3"
+        } else {
+            "SELECT id,t.title,t.artist,t.album,duration FROM (SELECT rowid AS hit FROM search WHERE search MATCH ?1 ORDER BY rowid LIMIT ?2 OFFSET ?3) page JOIN tracks t ON page.hit=t.id ORDER BY t.id"
+        };
+        let mut stmt = self.0.prepare_cached(sql)?;
+        Ok(stmt
+            .query_map(params![terms, limit.min(200), offset], |r| {
+                Ok(Song {
+                    id: r.get(0)?,
+                    title: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    artist: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    album: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    duration: r.get::<_, Option<f64>>(4)?.unwrap_or_default(),
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn paths(&self, id: i64) -> Result<Vec<PathBuf>> {
+        Ok(self.0.prepare_cached("SELECT file_path FROM tracks WHERE id=?1 UNION ALL SELECT file_path FROM track_locations WHERE track_id=?1")?.query_map([id],|r|Ok(PathBuf::from(r.get::<_,String>(0)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Consume engine batches on the writer. Unseen rows are never discarded.
+    pub fn ingest(
+        &mut self,
+        root: &Path,
+        events: &[Value],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<()> {
+        if !root.is_absolute() {
+            return Err("absolute scan root required".into());
+        }
+        for batch in events.chunks(256) {
+            let tx = self.0.transaction()?;
+            for e in batch {
+                if cancelled() {
+                    return Err("cancelled".into());
+                }
+                if e["event"] != "library_file" {
+                    continue;
+                }
+                let path = e["path"].as_str().ok_or("missing path")?;
+                let file = Path::new(path);
+                if !file.starts_with(root) || file.components().any(|c| c == Component::ParentDir) {
+                    return Err("outside root".into());
+                }
+                if e["unchanged"] == true {
+                    continue;
+                }
+                let dir = file.parent().and_then(Path::to_str).ok_or("invalid path")?;
+                let hash = e["hash"].as_str().filter(|h| !h.is_empty());
+                let size = e["size"].as_i64();
+                let stamp = e["mtime_ms"].as_i64();
+                tx.prepare_cached("INSERT OR IGNORE INTO folders(path) VALUES(?)")?
+                    .execute([dir])?;
+                let folder: i64 = tx
+                    .prepare_cached("SELECT id FROM folders WHERE path=?")?
+                    .query_row([dir], |r| r.get(0))?;
+                let existing:Option<(i64,Option<String>,bool)>=tx.prepare_cached("SELECT id,content_hash,0 FROM tracks WHERE file_path=?1 UNION ALL SELECT t.id,t.content_hash,1 FROM track_locations l JOIN tracks t ON t.id=l.track_id WHERE l.file_path=?1")?.query_row([path],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+                if let Some((id, previous, alternate)) = existing {
+                    if previous.is_some() && previous.as_deref() != hash {
+                        return Err("changed content requires reconciliation".into());
+                    }
+                    if alternate {
+                        tx.execute(
+                            "UPDATE track_locations SET file_size=?,file_mtime=? WHERE file_path=?",
+                            params![size, stamp, path],
+                        )?;
+                    } else {
+                        tx.execute("UPDATE tracks SET file_size=?,file_mtime=?,content_hash=coalesce(content_hash,?) WHERE id=?",params![size,stamp,hash,id])?;
+                    }
+                    continue;
+                }
+                let same:Option<i64>=tx.prepare_cached("SELECT id FROM tracks WHERE content_hash=? AND isEnhanced=0 ORDER BY id LIMIT 1")?.query_row([hash],|r|r.get(0)).optional()?;
+                if let Some(id) = same {
+                    tx.prepare_cached("INSERT INTO track_locations(track_id,folder_id,file_path,file_size,file_mtime) VALUES(?,?,?,?,?)")?.execute(params![id,folder,path,size,stamp])?;
+                    continue;
+                }
+                let tags = &e["tags"];
+                let title = tags["title"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| file.file_name()?.to_str());
+                tx.prepare_cached("INSERT INTO tracks(folder_id,file_path,content_hash,file_size,file_mtime,title,artist,album,duration,cover,bitDepth,sampleRate,bitrate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![folder,path,hash,size,stamp,title,tags["artist"].as_str(),tags["album"].as_str(),tags["duration"].as_f64(),tags["cover"].as_str(),tags["bit_depth"].as_i64(),tags["sample_rate"].as_i64(),tags["bitrate"].as_i64()])?;
+            }
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    pub fn link(&mut self, track: i64, source: &SourceId, reason: &str, pin: bool) -> Result<()> {
+        if reason.trim().is_empty() {
+            return Err("reason required".into());
+        }
+        if let SourceId::Local { content } = source
+            && i64::try_from(*content)? != track
+        {
+            return Err("different local edition".into());
+        }
+        let tx = self.0.transaction()?;
+        if pin {
+            tx.execute("UPDATE links SET preferred=0 WHERE track=?", [track])?;
+        }
+        tx.execute("INSERT INTO links VALUES(?,?,?,?) ON CONFLICT(track,source) DO UPDATE SET reason=excluded.reason,preferred=excluded.preferred",params![track,serde_json::to_string(source)?,reason,pin])?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn unlink(&self, source: &SourceId) -> Result<()> {
+        self.0.execute(
+            "DELETE FROM links WHERE source=?",
+            [serde_json::to_string(source)?],
+        )?;
+        Ok(())
+    }
+    pub fn pin(&self, track: i64) -> Result<Option<SourceId>> {
+        let value: Option<String> = self
+            .0
+            .query_row(
+                "SELECT source FROM links WHERE track=? AND preferred=1",
+                [track],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(value.map(|s| serde_json::from_str(&s)).transpose()?)
+    }
+}
+
+#[derive(Default)]
+pub struct WatchBatch(BTreeSet<PathBuf>);
+impl WatchBatch {
+    pub fn dirty(&mut self, path: PathBuf) {
+        if self.0.iter().any(|p| path.starts_with(p)) {
+            return;
+        }
+        self.0.retain(|p| !p.starts_with(&path));
+        self.0.insert(path);
+    }
+    pub fn take(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.0).into_iter().collect()
+    }
+}

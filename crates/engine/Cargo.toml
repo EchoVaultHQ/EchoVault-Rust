@@ -13,3 +13,4 @@ echovault-providers = { path = "../providers" }
 [dev-dependencies]
 echovault-core = { path = "../core" }
 echovault-providers = { path = "../providers", features = ["fixtures"] }
+echovault-storage = { path = "../storage" }
