@@ -6,14 +6,37 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-image = { version = "=0.25.10", default-features = false, optional = true }
 echovault-domain = { path = "../../crates/domain" }
+echovault-core = { path = "../../crates/core", optional = true }
+echovault-providers = { path = "../../crates/providers", optional = true }
+echovault-engine = { path = "../../crates/engine", optional = true }
+echovault-apple-music = { path = "../../crates/apple-music", optional = true }
+echovault-storage = { path = "../../crates/storage", optional = true }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }
 gpui = { version = "=0.3.0", optional = true }
 gpui_platform = { version = "=0.3.0", optional = true, features = ["wayland", "x11"] }
+tempfile = { version = "3", optional = true }
+jiff = { version = "0.2", optional = true }
+serde_json = { version = "1", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.21", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+souvlaki = { version = "0.8", optional = true }
+
+[dev-dependencies]
+echovault-providers = { path = "../../crates/providers", features = ["fixtures"] }
 
 [features]
-snapshots = ["desktop", "gpui_platform/test-support", "image/png"]
-desktop = ["dep:image","image/png","image/jpeg", "dep:gpui", "dep:gpui_platform"]
+snapshots = ["desktop", "gpui_platform/test-support"]
+desktop = [
+    "dep:echovault-core", "dep:echovault-providers", "dep:echovault-engine",
+    "dep:echovault-apple-music", "dep:echovault-storage", "dep:tempfile",
+    "dep:jiff", "dep:serde_json", "dep:image", "dep:gpui", "dep:gpui_platform",
+    "dep:tray-icon", "dep:raw-window-handle", "dep:souvlaki",
+]
 
 [[example]]
 name = "grid_probe"
@@ -21,34 +44,6 @@ path = "examples/grid_probe.rs"
 required-features = ["desktop"]
 
 [[bin]]
-name="echovault"
-path="src/main.rs"
-required-features=["desktop"]
-
-[dependencies.echovault-engine]
-path="../../crates/engine"
-[dependencies.echovault-apple-music]
-path="../../crates/apple-music"
-[dependencies.echovault-storage]
-path="../../crates/storage"
-[dependencies.tempfile]
-version="3"
-[dependencies.jiff]
-version="0.2"
-[dependencies.serde_json]
-version="1"
-[dependencies.echovault-core]
-path="../../crates/core"
-[dependencies.echovault-providers]
-path="../../crates/providers"
-
-[target.'cfg(windows)'.dependencies]
-tray-icon="0.21"
-raw-window-handle="0.6"
-
-[target.'cfg(any(windows,target_os="linux"))'.dependencies]
-souvlaki="0.8"
-
-[dev-dependencies]
-
-echovault-providers = { path = "../../crates/providers", features = ["fixtures"] }
+name = "echovault"
+path = "src/main.rs"
+required-features = ["desktop"]

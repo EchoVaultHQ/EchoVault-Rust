@@ -1,12 +1,12 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P15 Windows checkpoint after de514fc. Latest target/EchoVault-3-windows-x64-900a54ab97a9 passed packaged migration, rollback, native and UI smoke. No jobs running.
+**Current step** — P16 assessment complete, release blocked. Verified cb952ba and the local checkpoint “Record blocked release decision and isolate desktop-only dependencies”. No running jobs.
 
-**Next action** — Read P16. Keep Linux, Apple, visual, CPU and 72-hour gates open.
+**Next action** — Keep 2.x in place. For UI parity compare apps/desktop/src/surfaces.rs home and player_bar to pinned HomePage and player controls, then repeat --fixture --verify. P01/P05 require documented native Apple rights and authorized test access on both hosts. See the [remaining gates](evidence/P16-readiness.md).
 
 ## Repository boundaries
 
-- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. P00 used an existing Node SQLite prebuild. P08 Rust bindings are absent. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. Windows SDK x64 required components restored under target/windows-sdk-x64 with approval. User approved Windows x64 engine 0.1.0-beta.2 only, verified in target/engine. User approved rusqlite, bundled SQLite and routine necessary software from official vendors and well-known registries. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
+- User direction: write all rewrite code in Rust, including tooling and tests. Legacy JavaScript and better-sqlite3 are for disposable baseline tests only. P00 used an existing Node SQLite prebuild. P08 uses rusqlite 0.44.0 with bundled SQLite. GPUI 0.3.0, gpui_platform and required Cargo dependencies approved. Windows SDK x64 required components restored under target/windows-sdk-x64 with approval. The pinned Windows x64 engine 0.1.0-beta.2 was approved and verified in target/engine. User approved rusqlite, bundled SQLite and routine necessary software from official vendors and well-known registries. Use [offline overrides](../README.md#offline-development) before invoking Cargo.
 
 | Role | Location and revision |
 |---|---|
@@ -32,14 +32,14 @@
 | P06 | Core verified | 15 core tests, shared full/mini snapshot API, simulated GPUI consumer, paused recovery and scrobble guard. Final UI and live reporting untested. |
 | P07 | Partial | [Audio evidence](evidence/P07-audio.md). Windows engine transition passed. Hardware and native Apple gates open. |
 | P08 | Windows fixtures passed | Six tests, including WAL, child exit, rollback, disk preflight and export-preferences stdin. Memory backup scales with DB size. Pending jobs excluded. Disposable browser JSON and SQLite reopen tested, full 2.x app launch untested. |
-| P09 | Partial | Windows debug 100k ingest 4.61s, 159 searches p50 3.67 ms p95 5.18 ms max 5.56 ms, 28 position reports max delta 120 ms. Apple simulated. OS watcher, changed-hash reconciliation and combined production UI open. |
+| P09 | Partial | Windows debug 100k ingest 4.61s, 159 searches p50 3.67 ms p95 5.18 ms max 5.56 ms, 28 position reports max delta 120 ms. Apple simulated. P15 added local desktop search. OS watcher, changed-hash reconciliation and merged Apple results open. |
 | P10 | Partial | [Windows captures and gaps](evidence/P00-parity.md#p10-windows-fixture-checkpoint). One player across modes, 1.5 scale. |
-| P11 | Partial | 60 workspace tests, 5 native excluded. Picker smoke, SQLite profile and membership, simulated reconciliation, cache and LRC, consent and dedup tested. UI uses disposable profile, first 128 art and lyric candidates. Live Last.fm, Apple edits, full settings, tour persistence and artwork lifecycle open. |
+| P11 | Partial | 60 workspace tests, 5 native excluded. Picker smoke, SQLite profile and membership, simulated reconciliation, cache and LRC, consent and dedup tested. Normal launches use an isolated persistent 3.x profile since P15. Fixtures stay disposable. Limited to first 128 art and lyric candidates. Live Last.fm, Apple edits, full settings, tour persistence and artwork lifecycle open. |
 | P12 | Partial | Real null output silent loudness, measured group fixture, two inference contract tests and Clippy passed. Pinned metadata only, no model startup download. Fake output checks, no real inference, download UI, or full scheduling integration. |
 | P13 | Partial | Foreground Windows scale 1.5, tray and media attached. CLI playing → paused → playing. No leftover child. OS buttons, hotplug/sleep, hidden startup, update checks, Linux MPRIS and tray remain open. |
-| P14 | Local Windows candidate | target/EchoVault-3-windows-x64-cc791aa3a418, 296 license inventory lines. Offline, GUI, truncated-engine rejection and disposable rollback passed. Clean install, actual updater, license clearance, Linux and CI unverified. |
+| P14 | Local Windows candidate | Initial build cc791aa3a418 superseded by target/EchoVault-3-windows-x64-900a54ab97a9. Offline, GUI, truncated-engine rejection and disposable rollback passed. Clean install, actual updater, license clearance, Linux and CI unverified. |
 | P15 | Partial | [Measurement and recovery](evidence/P15-regression.md). 69 offline and six native tests passed. 630s generated run, idle CPU 2.17% main process, no release soak. Profile persistence and substring search now wired. |
-| P16 | Pending | Release decision |
+| P16 | Release blocked | [Decision and 18 handler groups](evidence/P16-readiness.md). apps/desktop/Cargo.toml gates desktop dependencies. Formatting and frozen check/test/Clippy and all-feature checks passed, 69 offline tests, 6 native passed separately. Four package checksums verified. Logs target/p16-{checks,features}.log. |
 
 **Open release requirement** — Full native Apple Music lossless subscription playback on Windows x64 and Linux x64 without WSL or the official app is unverified. Catalog access, synthetic tests and AAC playback cannot close this gate. Track each platform separately.
 
