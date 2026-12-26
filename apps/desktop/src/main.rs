@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+mod ipc;
+mod platform;
 mod runtime;
 mod surfaces;
 use echovault_core::{Command, Phase};
@@ -301,6 +303,36 @@ impl Shell {
             }
         }
     }
+    fn dispatch(&mut self, cmd: ipc::Control, w: &mut Window) -> &'static str {
+        let snap = self.player.view.latest();
+        use ipc::Control::*;
+        match cmd {
+            Status => {
+                return match snap.phase {
+                    Phase::Playing => "playing",
+                    Phase::Paused => "paused",
+                    Phase::Failed(_) => "failed",
+                    Phase::Stopped => "stopped",
+                    _ => "pending",
+                };
+            }
+            Show => w.activate_window(),
+            Toggle => self.act(Intent::Toggle, w),
+            Next => self.act(Intent::Next, w),
+            Previous => self.act(Intent::Previous, w),
+            Stop => self.player.send(Command::Stop),
+            Louder => self
+                .player
+                .send(Command::Volume((snap.volume + 500).min(10000))),
+            Quieter => self
+                .player
+                .send(Command::Volume(snap.volume.saturating_sub(500))),
+            Shuffle => self.player.send(Command::Shuffle(
+                (!snap.queue.shuffled()).then_some(snap.revision + 1),
+            )),
+        }
+        "accepted"
+    }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let a = match k.key.as_str() {
@@ -592,6 +624,15 @@ fn main() -> echovault_storage::Result<()> {
         .skip_while(|s| s != "--folder")
         .nth(1)
         .map(Into::into);
+    let dir = ipc::directory(fixture)?;
+    if let Some(name) = std::env::args().skip_while(|s| s != "--control").nth(1) {
+        println!("{}", ipc::send(&dir, ipc::Control::parse(&name)?)?);
+        return Ok(());
+    }
+    let Some(owner) = ipc::Owner::claim(&dir)? else {
+        ipc::send(&dir, ipc::Control::Show)?;
+        return Ok(());
+    };
     let player = Runtime::new(fixture, folder)?;
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
@@ -618,12 +659,29 @@ fn main() -> echovault_storage::Result<()> {
                     if fixture && std::env::args().any(|a| a == "--verify") {
                         verify(0, window, cx);
                     }
+                    let handle = window.window_handle();
+                    let mut platform = platform::Desktop::new(window);
                     cx.spawn(async move |this, cx| {
                         let mut revision = 0;
                         loop {
                             cx.background_executor()
                                 .timer(Duration::from_millis(80))
                                 .await;
+                            let _ = handle.update(cx, |_, w, cx| {
+                                this.update(cx, |shell, _| platform.poll(shell, w))
+                            });
+                            let _ = owner.poll(|command| {
+                                handle
+                                    .update(cx, |_, w, cx| {
+                                        this.update(cx, |shell, cx| {
+                                            let response = shell.dispatch(command, w);
+                                            cx.notify();
+                                            response
+                                        })
+                                        .unwrap_or("closed")
+                                    })
+                                    .unwrap_or("closed")
+                            });
                             if this
                                 .update(cx, |s: &mut Shell, cx| {
                                     let current = s.player.view.latest().revision;

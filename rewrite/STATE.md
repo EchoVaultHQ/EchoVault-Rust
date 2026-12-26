@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P12 storage jobs and engine contract after 148ecca. Rust fake executable, interrupted asset checks, collision, restore and one-time registration passed.
+**Current step** — P13 desktop IPC and platform.rs checked with --fixture --verify plus --control status and toggle-play, strict desktop Clippy passed.
 
-**Next action** — Read P13. Keep desktop packaging and provider gates open.
+**Next action** — Read P14 and check packaging boundaries. No publish or signing authorization.
 
 ## Repository boundaries
 
@@ -36,7 +36,7 @@
 | P10 | Partial | [Windows captures and gaps](evidence/P00-parity.md#p10-windows-fixture-checkpoint). One player across modes, 1.5 scale. |
 | P11 | Partial | 60 workspace tests, 5 native excluded. Picker smoke, SQLite profile and membership, simulated reconciliation, cache and LRC, consent and dedup tested. UI uses disposable profile, first 128 art and lyric candidates. Live Last.fm, Apple edits, full settings, tour persistence and artwork lifecycle open. |
 | P12 | Partial | Real null output silent loudness, measured group fixture, two inference contract tests and Clippy passed. Pinned metadata only, no model startup download. Fake output checks, no real inference, download UI, or full scheduling integration. |
-| P13 | Pending | Desktop integration |
+| P13 | Partial | Foreground Windows scale 1.5, tray and media attached. CLI playing → paused → playing. No leftover child. OS buttons, hotplug/sleep, hidden startup, update checks, Linux MPRIS and tray remain open. |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |
 
 **Open release requirement** — Full native Apple Music lossless subscription playback on Windows x64 and Linux x64 without WSL or the official app is unverified. Catalog access, synthetic tests and AAC playback cannot close this gate. Track each platform separately.
