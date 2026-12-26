@@ -1,7 +1,11 @@
 #![forbid(unsafe_code)]
 
+use std::sync::{Arc, RwLock};
+mod queue;
+mod session;
 use echovault_domain::*;
 use echovault_providers::{Clock, Event, Operation, Search, Transport};
+pub use queue::{Queue, Repeat};
 use std::{
     sync::mpsc::{self, Receiver, SyncSender},
     time::Duration,
@@ -21,6 +25,8 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub revision: u64,
+    pub queue: Arc<Queue>,
+    pub volume: u16, // ten-thousandths of full scale
     pub entry: Option<Entry>,
     pub session: Option<Session>,
     pub phase: Phase,
@@ -39,6 +45,14 @@ impl Snapshot {
 pub enum Command {
     Play(Entry),
     Enqueue(Entry),
+    PlayNext(Entry),
+    Previous,
+    Remove(QueueEntryId),
+    Repeat(Repeat),
+    Shuffle(Option<u64>),
+    Pin(QueueEntryId, SourceId),
+    UndoPin,
+    Volume(u16),
     Next,
     Stop,
     Control(Operation),
@@ -47,6 +61,15 @@ pub enum Command {
 }
 
 pub type Port = SyncSender<Command>;
+
+/// Full and mini views read the same immutable revision, independent of render cadence.
+#[derive(Clone)]
+pub struct PlaybackView(Arc<RwLock<Arc<Snapshot>>>);
+impl PlaybackView {
+    pub fn latest(&self) -> Arc<Snapshot> {
+        self.0.read().expect("snapshot lock").clone()
+    }
+}
 
 /// The owner runs on one executor. GUI callers use try_send. Terminal event
 /// producers use send from worker threads. Never block an audio callback.
@@ -57,11 +80,13 @@ pub struct Player<C, L, A> {
     apple: A,
     account: Account,
     search: Search,
-    upcoming: std::collections::VecDeque<Entry>,
+
     generation: u64,
+    scrobbled: bool,
     output: Option<(Source, Session)>,
     paused: bool,
     state: Snapshot,
+    view: PlaybackView,
 }
 
 impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
@@ -69,6 +94,8 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
         let (tx, inbox) = mpsc::sync_channel(32);
         let state = Snapshot {
             revision: 0,
+            queue: Arc::default(),
+            volume: 5000,
             entry: None,
             session: None,
             phase: Phase::Stopped,
@@ -86,11 +113,13 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
                 local,
                 apple,
                 inbox,
+                view: PlaybackView(Arc::new(RwLock::new(Arc::new(state.clone())))),
                 state,
                 account: Account::SignedOut,
                 search: Search::default(),
-                upcoming: Default::default(),
+
                 generation: 0,
+                scrobbled: false,
                 output: None,
                 paused: false,
             },
@@ -109,7 +138,17 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
         self.search.accepts(page, &self.account)
     }
 
+    pub fn view(&self) -> PlaybackView {
+        self.view.clone()
+    }
+
+    fn publish(&self) {
+        let latest = Arc::new(self.state.clone());
+        *self.view.0.write().expect("snapshot lock") = latest;
+    }
+
     pub fn drain(&mut self) {
+        let before = self.state.revision;
         // Bound one executor turn even if producers continuously refill the inbox.
         for _ in 0..32 {
             let Ok(command) = self.inbox.try_recv() else {
@@ -126,17 +165,37 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
             };
             self.process(Command::Report(session, event));
         }
+        if self.state.revision != before {
+            self.publish();
+        }
     }
 
     fn process(&mut self, command: Command) {
         match command {
-            Command::Play(entry) => {
-                if self.switch(Some(entry)) {
-                    self.upcoming.clear();
+            Command::Play(entry) => self.replace(entry),
+            Command::Enqueue(entry) => self.insert(entry, false),
+            Command::PlayNext(entry) => self.insert(entry, true),
+            Command::Next => self.advance(false),
+            Command::Previous => {
+                if let Some(i) = self.state.queue.cursor.and_then(|i| i.checked_sub(1)) {
+                    self.select(i);
                 }
             }
-            Command::Enqueue(entry) => self.upcoming.push_back(entry),
-            Command::Next => self.advance(),
+            Command::Repeat(mode) => Arc::make_mut(&mut self.state.queue).repeat = mode,
+            Command::Shuffle(seed) => Arc::make_mut(&mut self.state.queue).shuffle(seed),
+            Command::Volume(value) => self.state.volume = value.min(10000),
+            Command::Remove(id) => self.remove(id),
+            Command::Pin(id, source) => {
+                let mut queue = (*self.state.queue).clone();
+                queue.pin(id, source);
+                self.update_pin(queue);
+            }
+            Command::UndoPin => {
+                let mut queue = (*self.state.queue).clone();
+                if queue.undo().is_some() {
+                    self.update_pin(queue);
+                }
+            }
             Command::Stop => {
                 self.switch(None);
             }
@@ -144,11 +203,12 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
             Command::Account(account) => {
                 self.search.cancel();
                 self.account = account;
-                if self
-                    .state
-                    .entry
-                    .as_ref()
-                    .is_some_and(|e| e.source.provider() == Source::AppleMusic)
+                if self.output.is_some()
+                    && self
+                        .state
+                        .entry
+                        .as_ref()
+                        .is_some_and(|e| e.source.provider() == Source::AppleMusic)
                 {
                     self.switch(None);
                     self.state.capabilities.invalidate_session();
@@ -204,22 +264,103 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
         }
     }
 
-    fn advance(&mut self) {
-        if self.switch(self.upcoming.front().cloned()) {
-            self.upcoming.pop_front();
+    fn replace(&mut self, entry: Entry) {
+        if self.switch(Some(entry.clone())) {
+            let repeat = self.state.queue.repeat;
+            let mut queue = Queue::default();
+            queue.repeat = repeat;
+            queue.insert(entry, false);
+            queue.cursor = Some(0);
+            self.state.queue = Arc::new(queue);
+        }
+    }
+    fn insert(&mut self, entry: Entry, next: bool) {
+        if self.state.entry.is_none() {
+            self.replace(entry);
+        } else {
+            Arc::make_mut(&mut self.state.queue).insert(entry, next);
+        }
+    }
+    fn select(&mut self, i: usize) {
+        let entry = self.state.queue.items[i].clone();
+        if self.switch(Some(entry)) {
+            Arc::make_mut(&mut self.state.queue).cursor = Some(i);
+        }
+    }
+    fn remove(&mut self, id: QueueEntryId) {
+        let Some(i) = self.state.queue.index(id) else {
+            return;
+        };
+        if self.state.queue.cursor == Some(i) && self.state.entry.is_some() {
+            let replacement = self.state.queue.items.get(i + 1).cloned();
+            if !self.edit_selection(replacement, false) {
+                return;
+            }
+            Arc::make_mut(&mut self.state.queue).remove(i);
+            if self.state.entry.is_some() {
+                Arc::make_mut(&mut self.state.queue).cursor = Some(i);
+            }
+        } else {
+            Arc::make_mut(&mut self.state.queue).remove(i);
+        }
+    }
+    fn edit_selection(&mut self, entry: Option<Entry>, same_occurrence: bool) -> bool {
+        let offset = if same_occurrence {
+            self.state.position.elapsed
+        } else {
+            Duration::ZERO
+        };
+        if self.state.phase != Phase::Paused || entry.is_none() {
+            return self.start_at(entry, offset, same_occurrence);
+        }
+        self.search.cancel();
+        if !self.release() {
+            return false;
+        }
+        self.state.entry = entry;
+        self.state.quality = Quality::default();
+        self.state.capabilities = Capabilities::default();
+        self.anchor(offset);
+        if !same_occurrence {
+            self.scrobbled = false;
+        }
+        true
+    }
+
+    fn update_pin(&mut self, queue: Queue) {
+        if self.state.entry.is_some()
+            && self.state.entry.as_ref() != queue.selected()
+            && !self.edit_selection(queue.selected().cloned(), true)
+        {
+            return;
+        }
+        self.state.queue = Arc::new(queue);
+    }
+    fn advance(&mut self, natural: bool) {
+        if let Some(i) = self.state.queue.next(natural) {
+            self.select(i);
+        } else if natural {
+            self.switch(None);
         }
     }
 
     fn switch(&mut self, entry: Option<Entry>) -> bool {
+        self.start_at(entry, Duration::ZERO, false)
+    }
+
+    fn start_at(&mut self, entry: Option<Entry>, offset: Duration, resuming: bool) -> bool {
         self.search.cancel();
         if !self.release() {
             return false;
+        }
+        if !resuming {
+            self.scrobbled = false;
         }
         self.paused = false;
         self.state.quality = Quality::default();
         self.state.capabilities = Capabilities::default();
         self.state.entry = entry.clone();
-        self.anchor(Duration::ZERO);
+        self.anchor(offset);
         let Some(entry) = entry else {
             self.state.phase = Phase::Stopped;
             return true;
@@ -234,7 +375,7 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
         let request = Start {
             session,
             source: entry.source,
-            offset: Duration::ZERO,
+            offset,
         };
         match self.renderer(provider).start(request) {
             Ok(()) => {
@@ -249,6 +390,10 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
     }
 
     fn control(&mut self, op: Operation) {
+        if self.output.is_none() && self.state.phase == Phase::Paused && op == Operation::Resume {
+            self.start_at(self.state.entry.clone(), self.state.position.elapsed, true);
+            return;
+        }
         let Some((source, active)) = self.output else {
             return;
         };
@@ -286,7 +431,7 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
     fn report(&mut self, event: Event) {
         match event {
             Event::Failed(error) => self.fail(error),
-            Event::Ended if self.state.phase == Phase::Playing => self.advance(),
+            Event::Ended if self.state.phase == Phase::Playing => self.advance(true),
             Event::Buffering if !self.paused && self.state.phase != Phase::Seeking => {
                 self.anchor(self.state.position_at(self.clock.now()));
                 self.state.phase = Phase::Buffering;

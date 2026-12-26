@@ -9,6 +9,7 @@ use echovault_providers::{
 
 pub struct Simulation {
     port: Port,
+    view: echovault_core::PlaybackView,
     owner: Player<FakeClock, FakeTransport, FakeTransport>,
     occurrence: u64,
 }
@@ -22,6 +23,7 @@ impl Default for Simulation {
         );
         let mut bridge = Self {
             port,
+            view: owner.view(),
             owner,
             occurrence: 0,
         };
@@ -79,7 +81,7 @@ impl Simulation {
     }
 
     pub fn status(&self) -> String {
-        let state = self.owner.snapshot();
+        let state = self.view.latest();
         match &state.entry {
             None => "Simulation idle".into(),
             Some(entry) => format!(

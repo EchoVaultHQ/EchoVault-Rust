@@ -3,13 +3,13 @@ use std::time::Duration;
 
 macro_rules! id {
     ($($name:ident),+) => { $(
-        #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+        #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
         pub struct $name(pub u64);
     )+ };
 }
 id!(RecordingId, TrackId, QueueEntryId, AccountId, Generation);
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SourceId {
     Local { content: u64 },
     Catalog { storefront: String, song: String },
@@ -55,7 +55,7 @@ pub enum Account {
     Unavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub occurrence: QueueEntryId,
     pub recording: RecordingId,

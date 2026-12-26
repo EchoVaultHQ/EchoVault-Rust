@@ -240,3 +240,268 @@ fn bounded_inbox_reports_pressure_and_offline_failure() {
     assert_eq!(p.state.entry, Some(entry(2)));
     assert!(p.state.session.is_none());
 }
+
+#[test]
+fn queue_edits_follow_occurrences_and_do_not_skip_the_successor() {
+    let (tx, mut p) = setup();
+    run(&tx, &mut p, [Next, Previous, Remove(QueueEntryId(4))]);
+    assert_eq!(p.snapshot().phase, Phase::Stopped);
+    run(
+        &tx,
+        &mut p,
+        [
+            Enqueue(entry(1)),
+            Enqueue(entry(3)),
+            PlayNext(entry(4)),
+            Next,
+        ],
+    );
+    assert_eq!(p.snapshot().entry, Some(entry(4)));
+    run(&tx, &mut p, [Remove(QueueEntryId(4))]);
+    assert_eq!(p.snapshot().entry, Some(entry(3)));
+    run(&tx, &mut p, [Previous]);
+    assert_eq!(p.snapshot().entry, Some(entry(1)));
+    run(
+        &tx,
+        &mut p,
+        [Remove(QueueEntryId(1)), Remove(QueueEntryId(3))],
+    );
+    assert!(p.snapshot().queue.entries().is_empty());
+    assert!(p.local.active.is_none());
+}
+
+#[test]
+fn deterministic_shuffle_preserves_selection_and_restores_order() {
+    let (tx, mut p) = setup();
+    run(
+        &tx,
+        &mut p,
+        [
+            Play(entry(1)),
+            Enqueue(entry(3)),
+            Enqueue(entry(4)),
+            Next,
+            Enqueue(entry(5)),
+        ],
+    );
+    let original = p.snapshot().queue.clone();
+    run(&tx, &mut p, [Shuffle(Some(17))]);
+    let shuffled = p.snapshot().queue.clone();
+    assert_eq!(shuffled.entries()[0], entry(3));
+    run(&tx, &mut p, [Shuffle(None)]);
+    assert_eq!(p.snapshot().queue, original);
+    run(&tx, &mut p, [Shuffle(Some(17))]);
+    assert_eq!(p.snapshot().queue, shuffled);
+    run(
+        &tx,
+        &mut p,
+        [Remove(QueueEntryId(4)), PlayNext(entry(5)), Shuffle(None)],
+    );
+    assert_eq!(p.snapshot().queue.entries(), [entry(1), entry(3), entry(5)]);
+}
+
+#[test]
+fn repeat_applies_to_natural_end_only_and_old_end_is_ignored() {
+    let (tx, mut p) = setup();
+    run(
+        &tx,
+        &mut p,
+        [
+            Play(entry(1)),
+            Enqueue(entry(3)),
+            Command::Repeat(crate::Repeat::One),
+        ],
+    );
+    let first = playing(&tx, &mut p);
+    run(
+        &tx,
+        &mut p,
+        [Report(first, Event::Ended), Report(first, Event::Ended)],
+    );
+    assert_eq!(p.snapshot().entry, Some(entry(1)));
+    assert_ne!(p.snapshot().session, Some(first));
+    run(&tx, &mut p, [Next, Command::Repeat(crate::Repeat::All)]);
+    let second = playing(&tx, &mut p);
+    run(&tx, &mut p, [Report(second, Event::Ended)]);
+    assert_eq!(p.snapshot().entry, Some(entry(1)));
+}
+
+#[test]
+fn explicit_pin_is_reversible_and_access_failure_never_falls_back() {
+    let (tx, mut p) = setup();
+    run(
+        &tx,
+        &mut p,
+        [Play(entry(1)), Pin(QueueEntryId(1), entry(2).source)],
+    );
+    assert_eq!(
+        p.snapshot().phase,
+        Phase::Failed(PlaybackError::Unavailable)
+    );
+    assert!(p.local.active.is_none());
+    run(&tx, &mut p, [UndoPin]);
+    assert_eq!(p.snapshot().entry, Some(entry(1)));
+    assert!(p.local.active.is_some());
+}
+
+#[test]
+fn media_and_ui_share_one_revision_and_respect_missing_files() {
+    let (tx, mut p) = setup();
+    let key = tx.clone();
+    run(&tx, &mut p, [Play(entry(1)), Enqueue(entry(3))]);
+    let stale = playing(&tx, &mut p);
+    p.local.failure = Some(PlaybackError::MissingFile);
+    std::thread::scope(|s| {
+        s.spawn(|| key.send(Next).unwrap());
+        s.spawn(|| tx.send(Volume(7800)).unwrap());
+    });
+    p.drain();
+    assert_eq!(p.snapshot().volume, 7800);
+    assert_eq!(
+        p.snapshot().phase,
+        Phase::Failed(PlaybackError::MissingFile)
+    );
+    let revision = p.snapshot().revision;
+    run(&tx, &mut p, [Report(stale, Event::Ended)]);
+    assert_eq!(p.snapshot().revision, revision);
+}
+
+fn session_path(label: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "echovault-test-{label}-{}.json",
+        std::process::id()
+    ))
+}
+
+#[test]
+fn recovery_preserves_confirmed_position_order_and_once_only_reporting() {
+    let path = session_path("local");
+    let (tx, mut p) = setup();
+    run(
+        &tx,
+        &mut p,
+        [
+            Play(entry(1)),
+            Enqueue(entry(2)),
+            Enqueue(entry(3)),
+            Shuffle(Some(35)),
+            Command::Repeat(crate::Repeat::All),
+            Volume(3200),
+        ],
+    );
+    let old = playing(&tx, &mut p);
+    run(
+        &tx,
+        &mut p,
+        [Report(old, Event::Position(Duration::from_secs(12)))],
+    );
+    p.save(&path).unwrap();
+    assert!(p.claim_scrobble(old));
+    assert!(!p.claim_scrobble(old));
+    p.clock.0.set(Duration::from_secs(200));
+    p.save(&path).unwrap();
+    let (tx, mut recovered) = setup();
+    recovered.restore(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let snapshot = recovered.snapshot();
+    assert_eq!(snapshot.queue.entries(), p.snapshot().queue.entries());
+    assert!(snapshot.queue.shuffled());
+    assert_eq!(snapshot.queue.repeat(), crate::Repeat::All);
+    assert_eq!(snapshot.volume, 3200);
+    assert_eq!(snapshot.phase, Phase::Paused);
+    assert_eq!(snapshot.session, None);
+    assert!(recovered.local.starts.is_empty());
+    run(
+        &tx,
+        &mut recovered,
+        [Report(old, Event::Ended), Control(Resume)],
+    );
+    let new = playing(&tx, &mut recovered);
+    assert_ne!(new, old);
+    assert_eq!(recovered.local.starts[0].offset, Duration::from_secs(12));
+    assert!(!recovered.claim_scrobble(new));
+}
+
+#[test]
+fn restored_apple_pin_requires_fresh_authorization() {
+    let path = session_path("apple");
+    let (tx, mut p) = setup();
+    run(
+        &tx,
+        &mut p,
+        [
+            login(),
+            Play(entry(1)),
+            Pin(QueueEntryId(1), entry(2).source),
+        ],
+    );
+    p.save(&path).unwrap();
+    let (tx, mut recovered) = setup();
+    recovered.restore(&path).unwrap();
+    assert!(recovered.apple.starts.is_empty());
+    run(&tx, &mut recovered, [Control(Resume)]);
+    assert_eq!(
+        recovered.state.phase,
+        Phase::Failed(PlaybackError::Unavailable)
+    );
+    assert!(recovered.local.starts.is_empty() && recovered.apple.starts.is_empty());
+    let (tx, mut fresh) = setup();
+    fresh.restore(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    run(&tx, &mut fresh, [login(), Control(Resume)]);
+    assert_eq!(fresh.apple.starts.len(), 1);
+    assert_eq!(fresh.apple.starts[0].source, entry(2).source);
+}
+
+#[test]
+fn corrupt_or_inconsistent_restore_leaves_player_empty() {
+    let path = session_path("broken");
+    let (tx, mut p) = setup();
+    run(
+        &tx,
+        &mut p,
+        [Play(entry(1)), Enqueue(entry(3)), Shuffle(Some(4))],
+    );
+    p.save(&path).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    json["queue"]["original"] = serde_json::json!([1, 1]);
+    let (_, mut fresh) = setup();
+    for bytes in [serde_json::to_vec(&json).unwrap(), b"{".to_vec()] {
+        std::fs::write(&path, bytes).unwrap();
+        assert!(fresh.restore(&path).is_err());
+        assert_eq!(fresh.snapshot().revision, 0);
+        assert!(fresh.snapshot().entry.is_none());
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn paused_edits_are_silent_and_shared_views_coalesce_revisions() {
+    let (tx, mut p) = setup();
+    let full = p.view();
+    let mini = p.view();
+    run(&tx, &mut p, [login(), Play(entry(1)), Enqueue(entry(3))]);
+    let first = playing(&tx, &mut p);
+    assert!(p.claim_scrobble(first));
+    run(
+        &tx,
+        &mut p,
+        [Control(Pause), Pin(QueueEntryId(1), entry(2).source)],
+    );
+    let old = full.latest();
+    assert_eq!(old.phase, Phase::Paused);
+    assert!(p.apple.starts.is_empty() && p.local.active.is_none());
+    run(&tx, &mut p, [UndoPin, Control(Resume)]);
+    let resumed = playing(&tx, &mut p);
+    assert!(!p.claim_scrobble(resumed));
+    run(&tx, &mut p, [Control(Pause), Remove(QueueEntryId(1))]);
+    let new = mini.latest();
+    assert!(Arc::ptr_eq(&new, &full.latest()));
+    assert!(new.revision > old.revision);
+    assert_eq!(old.queue.entries().len(), 2);
+    assert_eq!(new.queue.entries(), [entry(3)]);
+    assert_eq!(new.phase, Phase::Paused);
+    assert_eq!(new.session, None);
+    assert!(p.local.active.is_none());
+}

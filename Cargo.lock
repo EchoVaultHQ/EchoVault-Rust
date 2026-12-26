@@ -1146,6 +1146,8 @@ version = "0.1.0"
 dependencies = [
  "echovault-domain",
  "echovault-providers",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1163,6 +1165,9 @@ dependencies = [
 [[package]]
 name = "echovault-domain"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "echovault-engine"
