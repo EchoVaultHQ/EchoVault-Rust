@@ -62,15 +62,22 @@ fn silence(path: &Path) -> Result<()> {
 }
 impl Runtime {
     pub fn new(fixture: bool, root: Option<PathBuf>) -> Result<Self> {
-        let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()?;
+        let exe = std::env::current_exe()?;
+        let target = exe.parent().ok_or("missing runtime directory")?;
+        #[cfg(debug_assertions)]
+        let target = if target.join("engine").exists() {
+            target.to_owned()
+        } else {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target")
+                .canonicalize()?
+        };
         let binary = target.join(if cfg!(windows) {
             "engine/echovault-engine-win32-x64.exe"
         } else {
             "engine/echovault-engine-linux-x64"
         });
-        let work = tempfile::tempdir_in(&target)?;
+        let work = tempfile::tempdir()?;
         let dir = work.path();
         let mut db = Library::open(&dir.join("library.sqlite"))?;
         let mut paths = vec![];

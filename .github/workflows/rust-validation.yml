@@ -1,0 +1,27 @@
+name: Rust validation
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y libasound2-dev libdbus-1-dev libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-xkb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan-dev libssl-dev
+      - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
+      - run: cargo fetch --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --offline --locked --workspace --all-targets --all-features
+      - run: cargo build --offline --locked --release -p echovault-desktop --features desktop
+      - run: cargo run --offline --locked -p echovault-engine --example package -- --fetch-pinned-engine

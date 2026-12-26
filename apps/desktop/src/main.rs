@@ -619,6 +619,31 @@ impl Render for Shell {
     }
 }
 fn main() -> echovault_storage::Result<()> {
+    if std::env::args().any(|s| s == "--probe-offline") {
+        let mut runtime = Runtime::new(true, None)?;
+        let first = runtime.entry(0);
+        let dir = tempfile::tempdir()?;
+        let binary = std::env::current_exe()?
+            .parent()
+            .ok_or("missing runtime directory")?
+            .join(if cfg!(windows) {
+                "engine/echovault-engine-win32-x64.exe"
+            } else {
+                "engine/echovault-engine-linux-x64"
+            });
+        let engine = echovault_engine::process::Engine::start(
+            &binary,
+            dir.path(),
+            echovault_engine::process::Mode::NullOutput,
+        )
+        .map_err(|_| "engine offline probe failed")?;
+        engine.shutdown().map_err(|_| "shutdown failed")?;
+        if runtime.db.search("Still", 5, 0)?.len() != 1 || first.edition.0 != 1 {
+            return Err("storage offline probe failed".into());
+        }
+        println!("PASS offline engine and storage");
+        return Ok(());
+    }
     let fixture = std::env::args().any(|s| s == "--fixture");
     let folder = std::env::args_os()
         .skip_while(|s| s != "--folder")

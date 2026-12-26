@@ -1,6 +1,6 @@
 # EchoVault Rust
 
-This is the independent repository for the Rust + GPUI rewrite of EchoVault. The [product contract](rewrite/ARCHITECTURE.md#1-product-contract) requires one-to-one replication of the original UI and UX. The workspace currently contains Rust capability and layout models plus a separate GPUI stress example. The example uses synthetic data and has no playback.
+This is the independent repository for the Rust + GPUI rewrite of EchoVault. The [product contract](rewrite/ARCHITECTURE.md#1-product-contract) requires one-to-one replication of the original UI and UX. The Windows development app can play local files through the pinned engine. It uses a disposable library. Settings, playlists and edits in that window do not survive exit. Apple playback and complete visual parity remain open. Keep 2.x installed.
 
 ## Offline development
 
@@ -14,13 +14,26 @@ cargo test --workspace --locked --offline
 cargo run --locked --offline --features desktop --example grid_probe
 ```
 
-See [P02 evidence](rewrite/evidence/P02-gpui.md) for validation and remaining gaps.
+For the actual app, place the matching [pinned engine](rewrite/evidence/P04-engine.md) in target/engine and build with the desktop feature. The fixture uses generated silence and artwork. The optional snapshots feature writes GPUI scenes only during fixture verification.
+
+```powershell
+cargo build --offline --locked -p echovault-desktop --features desktop
+target/debug/echovault.exe --fixture --verify
+cargo build --offline --locked --release -p echovault-desktop --features desktop
+cargo run --offline --locked -p echovault-engine --example package
+```
+
+The last command creates a new unsigned target/EchoVault-3-*-x64-* folder with a sibling engine directory, license inventory and checksums. Keep the folder together. Run the packaged binary with `--probe-offline` for an isolated engine and database check, or `--fixture` to explore the generated library. Use `--folder <directory>` only with authorized input. The development build indexes that one directory. A second launch activates the first window. Run the same executable with `--control status` or `--control toggle-play` to control it. Include `--fixture` for the separate synthetic instance.
+
+The manual CI configuration runs validation only. Its explicit `--fetch-pinned-engine` flag uses the official engine release. Local packaging defaults to the previously verified binary. Neither path fetches inference assets. No signing, installer, updater, publication or production profile migration is enabled.
+
+See [P10 evidence](rewrite/evidence/P00-parity.md#p10-windows-fixture-checkpoint) for the current screen comparison.
 
 ## Start a new Codex chat
 
 Open **EchoVault-rust** as the project. This checkout is on local `main`. The initial handoff has not been pushed, so a fresh clone will not contain it.
 
-> Read AGENTS.md and rewrite/STATE.md. Resume at the recorded substep and follow rewrite/PLAN.md in order. Keep EchoVault read-only. Work locally, do not push, and ask before installing dependencies.
+> Read AGENTS.md and rewrite/STATE.md. Resume at the recorded substep and follow rewrite/PLAN.md in order. Keep EchoVault read-only. Work locally, do not push, and check the dependency approvals in STATE.md.
 
 After the initial session, “continue the rewrite” resumes from the [current checkpoint](rewrite/STATE.md). The checkpoint and Git history travel with this checkout. There is no background worker.
 

@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P13 desktop IPC and platform.rs checked with --fixture --verify plus --control status and toggle-play, strict desktop Clippy passed.
+**Current step** — P14 Windows candidate. Rust package and rehearse examples, manual CI config, release path changes and README. See target/p14-*.log.
 
-**Next action** — Read P14 and check packaging boundaries. No publish or signing authorization.
+**Next action** — Read P15. No publication or installation into existing profiles.
 
 ## Repository boundaries
 
@@ -37,7 +37,8 @@
 | P11 | Partial | 60 workspace tests, 5 native excluded. Picker smoke, SQLite profile and membership, simulated reconciliation, cache and LRC, consent and dedup tested. UI uses disposable profile, first 128 art and lyric candidates. Live Last.fm, Apple edits, full settings, tour persistence and artwork lifecycle open. |
 | P12 | Partial | Real null output silent loudness, measured group fixture, two inference contract tests and Clippy passed. Pinned metadata only, no model startup download. Fake output checks, no real inference, download UI, or full scheduling integration. |
 | P13 | Partial | Foreground Windows scale 1.5, tray and media attached. CLI playing → paused → playing. No leftover child. OS buttons, hotplug/sleep, hidden startup, update checks, Linux MPRIS and tray remain open. |
-| P14–P16 | Pending | Packaging, performance, recovery and release decision |
+| P14 | Local Windows candidate | target/EchoVault-3-windows-x64-cc791aa3a418, 296 license inventory lines. Offline, GUI, truncated-engine rejection and disposable rollback passed. Clean install, actual updater, license clearance, Linux and CI unverified. |
+| P15–P16 | Pending | Performance, recovery and release decision |
 
 **Open release requirement** — Full native Apple Music lossless subscription playback on Windows x64 and Linux x64 without WSL or the official app is unverified. Catalog access, synthetic tests and AAC playback cannot close this gate. Track each platform separately.
 

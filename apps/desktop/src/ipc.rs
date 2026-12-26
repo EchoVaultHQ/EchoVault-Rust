@@ -50,7 +50,10 @@ impl Control {
 }
 pub fn directory(fixture: bool) -> Result<PathBuf> {
     if fixture {
-        return Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fixture-ipc"));
+        return Ok(std::env::current_exe()?
+            .parent()
+            .ok_or("missing executable directory")?
+            .join("fixture-ipc"));
     }
     #[cfg(windows)]
     let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("no user directory")?);
