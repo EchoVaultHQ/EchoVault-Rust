@@ -23,7 +23,7 @@ impl Library {
         db.busy_timeout(Duration::from_secs(2))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 3 {
+        if version > 4 {
             return Err("newer schema".into());
         }
         if version < 2 {
@@ -49,6 +49,9 @@ impl Library {
         }
         if version < 3 {
             crate::playlist::upgrade(&mut db)?;
+        }
+        if version < 4 {
+            db.execute_batch("BEGIN; CREATE TABLE jobs(id INTEGER PRIMARY KEY,input TEXT UNIQUE NOT NULL,output TEXT UNIQUE) STRICT; PRAGMA user_version=4; COMMIT;")?;
         }
         Ok(Self(db))
     }

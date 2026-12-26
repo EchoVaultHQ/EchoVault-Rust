@@ -278,6 +278,7 @@ impl Protocol {
     }
 }
 
+pub mod enhancement;
 #[cfg(test)]
 mod tests;
 pub mod transport;

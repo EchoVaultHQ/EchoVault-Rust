@@ -1367,6 +1367,8 @@ dependencies = [
  "echovault-providers",
  "echovault-storage",
  "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

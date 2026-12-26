@@ -77,6 +77,18 @@ fn smoke(mode: Mode) {
     assert_eq!(files, 1);
     assert_eq!(index.paths(1).unwrap(), vec![track.clone()]);
     drop(index);
+    if mode == Mode::NullOutput {
+        let mut measured = 0;
+        player
+            .request(Command::Scan(&[track.to_str().unwrap()]), |ev| {
+                if ev["event"] == "scanned" {
+                    measured += 1;
+                    println!("silent loudness {:?}", ev["loudness"]["integrated_lufs"]);
+                }
+            })
+            .expect("scan silence");
+        assert_eq!(measured, 1);
+    }
     let mut output = false;
     let mut position = false;
     for cmd in [

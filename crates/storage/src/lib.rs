@@ -284,6 +284,7 @@ fn import(
     Ok(report)
 }
 
+mod jobs;
 pub mod library;
 pub mod playlist;
 #[cfg(test)]
