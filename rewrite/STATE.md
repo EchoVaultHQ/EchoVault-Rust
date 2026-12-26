@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P06 core verified. Local checkpoint “Restore a paused occurrence-aware queue and publish shared playback snapshots”. Windows offline workspace 42 passed, 3 hardware tests excluded. No jobs.
+**Current step** — P07 checkpoint after 84c81f9. Domain, core, providers, engine and native tests. 47 offline tests and 4 separate native tests passed.
 
-**Next action** — Read P07, mark active and check required dependencies before use. Use P03 SDK environment and locked offline Cargo.
+**Next action** — Read P08 and inspect storage prerequisites. See evidence/P07-audio.md for open hardware and Apple checks.
 
 ## Repository boundaries
 
@@ -30,7 +30,8 @@
 | P04 | Windows verified | [Engine evidence](evidence/P04-engine.md). 28 workspace and 3 native tests passed. Linux untested. |
 | P05 | Blocked | [Five offline tests](evidence/P05-apple.md). Real auth, catalog and native renderer unavailable on Windows and Linux. |
 | P06 | Core verified | 15 core tests, shared full/mini snapshot API, simulated GPUI consumer, paused recovery and scrobble guard. Final UI and live reporting untested. |
-| P07–P09 | Pending | Audio, migration and library tests |
+| P07 | Partial | [Audio evidence](evidence/P07-audio.md). Windows engine transition passed. Hardware and native Apple gates open. |
+| P08–P09 | Pending | Migration and library tests |
 | P10–P13 | Pending | UI, services and desktop parity |
 | P14–P16 | Pending | Packaging, performance, recovery and release decision |
 

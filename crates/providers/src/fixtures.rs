@@ -35,6 +35,9 @@ impl FakeTransport {
 }
 
 impl Transport for FakeTransport {
+    fn volume(&mut self, _: u16) -> Result<(), PlaybackError> {
+        Ok(())
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             playback: Capability::Simulated,

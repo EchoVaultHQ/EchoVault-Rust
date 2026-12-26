@@ -222,3 +222,62 @@ fn real_local_to_simulated_apple_and_back() {
     owner.drain();
     assert_eq!(owner.snapshot().phase, Phase::Stopped);
 }
+
+#[test]
+#[ignore = "requires pinned engine and available default audio device"]
+fn queued_local_transition() {
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .canonicalize()
+        .unwrap();
+    let binary = target.join(if cfg!(windows) {
+        "engine/echovault-engine-win32-x64.exe"
+    } else {
+        "engine/echovault-engine-linux-x64"
+    });
+    let dir = target.join(format!("engine-transition-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let fixture = Fixture(dir);
+    let first = fixture.0.join("first.wav");
+    let second = fixture.0.join("second.wav");
+    for path in [&first, &second] {
+        fs::write(path, silence(48000)).unwrap();
+    }
+    let mut engine = Engine::start(&binary, &fixture.0, Mode::Playback).unwrap();
+    let mut changes = 0;
+    let start = std::time::Instant::now();
+    let mut observe = |ev: serde_json::Value| {
+        match ev["event"].as_str() {
+            Some("track_changed") => {
+                changes += 1;
+                println!("change {changes} at {:?}", start.elapsed());
+            }
+            Some("ended" | "error") => panic!("unexpected event {}", ev["event"]),
+            _ => {}
+        }
+        changes
+    };
+    for cmd in [
+        Command::Load(first.to_str().unwrap()),
+        Command::SetNext(Some(second.to_str().unwrap())),
+        Command::Play,
+    ] {
+        engine
+            .request(cmd, |ev| {
+                observe(ev);
+            })
+            .unwrap();
+    }
+    while start.elapsed() < Duration::from_secs(7) {
+        if let Some(ev) = engine.poll().unwrap() {
+            if observe(ev) == 2 {
+                break;
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    engine.request(Command::Stop, |_| {}).unwrap();
+    engine.shutdown().unwrap();
+    assert_eq!(changes, 2);
+}

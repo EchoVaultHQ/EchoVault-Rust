@@ -36,6 +36,11 @@ pub enum State {
 
 pub enum Command<'a> {
     Load(&'a str),
+    SetNext(Option<&'a str>),
+    SetOutput(&'a echovault_domain::Output),
+    SetVolume(u16),
+    Equalizer([i8; 10]),
+    ReplayGain(bool),
     Play,
     Pause,
     Seek(Duration),
@@ -147,6 +152,25 @@ impl Protocol {
         };
         let body = match command {
             Command::Load(path) => json!({"cmd":"load","path":path}),
+            Command::SetNext(path) => json!({"cmd":"set_next","path":path}),
+            Command::SetVolume(level) => {
+                json!({"cmd":"set_volume","volume":f64::from(level.min(10000))/10000.0})
+            }
+            Command::Equalizer(gains) => json!({"cmd":"set_eq","gains_db":gains}),
+            Command::ReplayGain(enabled) => {
+                json!({"cmd":"set_replaygain","mode":if enabled {"track"}else{"off"},"preamp_db":0})
+            }
+            Command::SetOutput(settings) => {
+                let mut request = json!({"cmd":"set_output","device":settings.native_device,
+                    "mode":if settings.exclusive {"exclusive"}else{"shared"},"bit_perfect":settings.bit_perfect});
+                if settings.dop {
+                    if !phase4 {
+                        return Err(Error::Rejected);
+                    }
+                    request["dop"] = json!(true);
+                }
+                request
+            }
             Command::Play => json!({"cmd":"play"}),
             Command::Pause => json!({"cmd":"pause"}),
             Command::Seek(offset) => {

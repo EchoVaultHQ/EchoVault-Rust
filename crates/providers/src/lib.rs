@@ -49,6 +49,7 @@ pub trait Clock {
 pub enum Event {
     Buffering,
     Playing(Quality),
+    OutputChanged(Quality),
     Position(Duration),
     Seeked(Duration),
     Ended,
@@ -64,6 +65,12 @@ pub enum Operation {
 
 pub trait Transport {
     fn capabilities(&self) -> Capabilities;
+    fn configure(&mut self, _: &Output) -> Result<(), PlaybackError> {
+        Err(PlaybackError::Unsupported)
+    }
+    fn volume(&mut self, _: u16) -> Result<(), PlaybackError> {
+        Err(PlaybackError::Unsupported)
+    }
     /// Nonblocking on the playback worker. Push-based adapters may use the inbox instead.
     fn poll_event(&mut self) -> Option<(Session, Event)> {
         None

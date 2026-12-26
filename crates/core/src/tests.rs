@@ -505,3 +505,67 @@ fn paused_edits_are_silent_and_shared_views_coalesce_revisions() {
     assert_eq!(new.session, None);
     assert!(p.local.active.is_none());
 }
+
+#[test]
+fn suspend_unplug_and_crash_require_new_confirmation() {
+    let (tx, mut p) = setup();
+    run(&tx, &mut p, [Play(entry(1))]);
+    let initial = playing(&tx, &mut p);
+    let offset = Duration::from_secs(12);
+    run(
+        &tx,
+        &mut p,
+        [Report(initial, Event::Position(offset)), Suspend],
+    );
+    assert_eq!(p.state.phase, Phase::Paused);
+    assert!(p.local.active.is_none());
+    run(
+        &tx,
+        &mut p,
+        [Control(Resume), Report(initial, Event::Ended)],
+    );
+    assert_eq!(p.state.phase, Phase::Resolving);
+    for error in [PlaybackError::DeviceLost, PlaybackError::Crashed] {
+        let current = playing(&tx, &mut p);
+        run(&tx, &mut p, [Report(current, Event::Failed(error))]);
+        assert_eq!(p.state.phase, Phase::Failed(error));
+        assert!(p.local.active.is_none());
+        run(
+            &tx,
+            &mut p,
+            [Recover, Report(current, Event::Playing(Quality::default()))],
+        );
+        assert_eq!(p.state.phase, Phase::Resolving);
+        assert_eq!(p.local.starts.last().unwrap().offset, offset);
+    }
+}
+
+#[test]
+fn apple_rejects_local_dsp_and_ignores_late_device_reports() {
+    let (tx, mut p) = setup();
+    run(&tx, &mut p, [login(), Play(entry(1)), Enqueue(entry(2))]);
+    let local = playing(&tx, &mut p);
+    run(&tx, &mut p, [Next]);
+    let apple = playing(&tx, &mut p);
+    run(
+        &tx,
+        &mut p,
+        [
+            Configure(Output {
+                exclusive: true,
+                ..Default::default()
+            }),
+            Report(
+                local,
+                Event::OutputChanged(Quality {
+                    output_hz: Some(96000),
+                    ..Default::default()
+                }),
+            ),
+        ],
+    );
+    assert_eq!(p.state.control_error, Some(PlaybackError::Unsupported));
+    assert_eq!(p.state.quality.output_hz, None);
+    assert_eq!(p.state.session, Some(apple));
+    assert_eq!(p.state.phase, Phase::Playing);
+}

@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod audio;
+pub use audio::*;
 mod playback;
 pub use playback::*;
 
@@ -41,6 +43,8 @@ pub struct Capabilities {
     pub normalization: Capability,
     pub equalizer: Capability,
     pub exclusive: Capability,
+    pub dop: Capability,
+    pub bit_perfect: Capability,
 }
 
 impl Source {

@@ -32,6 +32,8 @@ pub struct Snapshot {
     pub phase: Phase,
     pub position: Position,
     pub quality: Quality,
+    pub local_output: Output,
+    pub control_error: Option<PlaybackError>,
     pub capabilities: Capabilities,
 }
 
@@ -53,6 +55,9 @@ pub enum Command {
     Pin(QueueEntryId, SourceId),
     UndoPin,
     Volume(u16),
+    Configure(Output),
+    Suspend,
+    Recover,
     Next,
     Stop,
     Control(Operation),
@@ -104,6 +109,8 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
                 confirmed_at: clock.now(),
             },
             quality: Quality::default(),
+            local_output: Output::default(),
+            control_error: None,
             capabilities: Capabilities::default(),
         };
         (
@@ -183,7 +190,42 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
             }
             Command::Repeat(mode) => Arc::make_mut(&mut self.state.queue).repeat = mode,
             Command::Shuffle(seed) => Arc::make_mut(&mut self.state.queue).shuffle(seed),
-            Command::Volume(value) => self.state.volume = value.min(10000),
+            Command::Volume(value) => {
+                let value = value.min(10000);
+                let result = match self.output {
+                    Some((provider, _)) => self.renderer(provider).volume(value),
+                    None => Ok(()),
+                };
+                self.state.control_error = result.err();
+                if result.is_ok() {
+                    self.state.volume = value;
+                }
+            }
+            Command::Configure(settings) => {
+                let result = match self.output {
+                    Some((Source::Local, _)) => settings
+                        .validate(Source::Local, self.state.capabilities)
+                        .and_then(|_| self.local.configure(&settings)),
+                    _ => Err(PlaybackError::Unsupported),
+                };
+                self.state.control_error = result.err();
+                match result {
+                    Ok(()) => self.state.local_output = settings,
+                    Err(err) if err != PlaybackError::Unsupported => self.fail(err),
+                    _ => {}
+                }
+            }
+            Command::Suspend => {
+                if self.output.is_some() && self.release() {
+                    self.paused = true;
+                    self.state.phase = Phase::Paused;
+                }
+            }
+            Command::Recover => {
+                if matches!(self.state.phase, Phase::Failed(_)) {
+                    self.start_at(self.state.entry.clone(), self.state.position.elapsed, true);
+                }
+            }
             Command::Remove(id) => self.remove(id),
             Command::Pin(id, source) => {
                 let mut queue = (*self.state.queue).clone();
@@ -254,6 +296,8 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
                 return false;
             }
             self.output = None;
+            self.state.quality = Quality::default();
+            self.state.capabilities = Capabilities::default();
         }
         true
     }
@@ -357,6 +401,7 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
             self.scrobbled = false;
         }
         self.paused = false;
+        self.state.control_error = None;
         self.state.quality = Quality::default();
         self.state.capabilities = Capabilities::default();
         self.state.entry = entry.clone();
@@ -370,6 +415,9 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
         if let Err(error) = entry.source.check_scope(&self.account) {
             self.fail(error);
             return true;
+        }
+        if provider == Source::Local {
+            let _ = self.local.volume(self.state.volume);
         }
         let session = self.session(entry.occurrence);
         let request = Start {
@@ -431,6 +479,7 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
     fn report(&mut self, event: Event) {
         match event {
             Event::Failed(error) => self.fail(error),
+            Event::OutputChanged(quality) => self.state.quality = quality,
             Event::Ended if self.state.phase == Phase::Playing => self.advance(true),
             Event::Buffering if !self.paused && self.state.phase != Phase::Seeking => {
                 self.anchor(self.state.position_at(self.clock.now()));

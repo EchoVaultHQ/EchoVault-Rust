@@ -96,6 +96,11 @@ pub struct Quality {
     pub decoded_bits: Option<u8>,
     pub processing_active: Option<bool>,
     pub output_hz: Option<u32>,
+    pub output_bits: Option<u8>,
+    pub converting: Option<bool>,
+    pub engine_bit_perfect: Option<bool>,
+    pub exclusive: Option<bool>,
+    pub dop: Option<bool>,
     pub device_hz: Option<u32>,
 }
 
