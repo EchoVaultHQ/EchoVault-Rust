@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P14 Windows candidate. Rust package and rehearse examples, manual CI config, release path changes and README. See target/p14-*.log.
+**Current step** — P15 Windows checkpoint after de514fc. Latest target/EchoVault-3-windows-x64-900a54ab97a9 passed packaged migration, rollback, native and UI smoke. No jobs running.
 
-**Next action** — Read P15. No publication or installation into existing profiles.
+**Next action** — Read P16. Keep Linux, Apple, visual, CPU and 72-hour gates open.
 
 ## Repository boundaries
 
@@ -38,7 +38,8 @@
 | P12 | Partial | Real null output silent loudness, measured group fixture, two inference contract tests and Clippy passed. Pinned metadata only, no model startup download. Fake output checks, no real inference, download UI, or full scheduling integration. |
 | P13 | Partial | Foreground Windows scale 1.5, tray and media attached. CLI playing → paused → playing. No leftover child. OS buttons, hotplug/sleep, hidden startup, update checks, Linux MPRIS and tray remain open. |
 | P14 | Local Windows candidate | target/EchoVault-3-windows-x64-cc791aa3a418, 296 license inventory lines. Offline, GUI, truncated-engine rejection and disposable rollback passed. Clean install, actual updater, license clearance, Linux and CI unverified. |
-| P15–P16 | Pending | Performance, recovery and release decision |
+| P15 | Partial | [Measurement and recovery](evidence/P15-regression.md). 69 offline and six native tests passed. 630s generated run, idle CPU 2.17% main process, no release soak. Profile persistence and substring search now wired. |
+| P16 | Pending | Release decision |
 
 **Open release requirement** — Full native Apple Music lossless subscription playback on Windows x64 and Linux x64 without WSL or the official app is unverified. Catalog access, synthetic tests and AAC playback cannot close this gate. Track each platform separately.
 

@@ -1,6 +1,6 @@
 # EchoVault Rust
 
-This is the independent repository for the Rust + GPUI rewrite of EchoVault. The [product contract](rewrite/ARCHITECTURE.md#1-product-contract) requires one-to-one replication of the original UI and UX. The Windows development app can play local files through the pinned engine. It uses a disposable library. Settings, playlists and edits in that window do not survive exit. Apple playback and complete visual parity remain open. Keep 2.x installed.
+This is the independent repository for the Rust + GPUI rewrite of EchoVault. The [product contract](rewrite/ARCHITECTURE.md#1-product-contract) requires one-to-one replication of the original UI and UX. The Windows development app can play local files through the pinned engine. Normal launches use a separate EchoVault-3 application data directory. Local playlists, likes, theme, language and the paused session can survive exit. Fixture runs use a disposable database. Apple playback and complete visual parity remain open. Keep 2.x installed.
 
 ## Offline development
 
@@ -23,7 +23,7 @@ cargo build --offline --locked --release -p echovault-desktop --features desktop
 cargo run --offline --locked -p echovault-engine --example package
 ```
 
-The last command creates a new unsigned target/EchoVault-3-*-x64-* folder with a sibling engine directory, license inventory and checksums. Keep the folder together. Run the packaged binary with `--probe-offline` for an isolated engine and database check, or `--fixture` to explore the generated library. Use `--folder <directory>` only with authorized input. The development build indexes that one directory. A second launch activates the first window. Run the same executable with `--control status` or `--control toggle-play` to control it. Include `--fixture` for the separate synthetic instance.
+The last command creates a new unsigned target/EchoVault-3-*-x64-* folder with a sibling engine directory, license inventory and checksums. Keep the folder together. Run the packaged binary with `--probe-offline` for an isolated engine and database check, or `--fixture` to explore the generated library. Use `--folder <directory>` only with authorized input. Folder imports accumulate in the 3.x library. The fixture flag takes precedence over the folder argument. A second launch activates the first window. Run the same executable with `--control status` or `--control toggle-play` to control it. Include `--fixture` for the separate synthetic instance.
 
 The manual CI configuration runs validation only. Its explicit `--fetch-pinned-engine` flag uses the official engine release. Local packaging defaults to the previously verified binary. Neither path fetches inference assets. No signing, installer, updater, publication or production profile migration is enabled.
 

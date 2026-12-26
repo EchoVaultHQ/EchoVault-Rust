@@ -19,16 +19,21 @@ impl Shell {
                 })
                 .collect();
         }
-        let q = self.query.to_lowercase();
+        if self.page == Page::Search {
+            return self
+                .matches
+                .iter()
+                .take(if self.expanded { usize::MAX } else { 8 })
+                .copied()
+                .collect();
+        }
         self.player
             .songs
             .iter()
             .enumerate()
             .filter(|(i, s)| match self.page {
                 Page::Liked => self.likes.contains(i),
-                Page::Search => [&s.title, &s.artist, &s.album]
-                    .iter()
-                    .any(|v| v.to_lowercase().contains(&q)),
+
                 Page::Artist(n) => s.artist == self.player.songs[n].artist,
                 Page::Album(n) => s.album == self.player.songs[n].album,
                 _ => true,
@@ -267,6 +272,19 @@ impl Shell {
                 .child(self.heading(title, 46.))
                 .child(self.note(count.to_string())),
         );
+        if self.page == Search && self.searching {
+            return body.child(self.note(self.tr("Searching…", "検索中…")));
+        }
+        if self.page == Search && !self.expanded && self.matches.len() > 8 {
+            body = body.child(
+                row()
+                    .id("expand-search")
+                    .cursor_pointer()
+                    .justify_end()
+                    .child(self.tr("See all songs", "すべての曲を表示"))
+                    .on_click(cx.listener(|s, _, _, cx| s.request_search(true, cx))),
+            );
+        }
         if ids.is_empty() {
             return body.child(self.note(self.tr("No results", "結果がありません")));
         }
@@ -337,6 +355,7 @@ impl Shell {
                     if this.scanning {
                         return;
                     }
+                    let importer = this.player.importer();
                     let prompt = cx.prompt_for_paths(PathPromptOptions {
                         files: false,
                         directories: true,
@@ -359,17 +378,20 @@ impl Shell {
                         }
                         let result = cx
                             .background_executor()
-                            .spawn(async move { Runtime::new(false, Some(root)) })
+                            .spawn(async move { importer(root) })
                             .await;
                         let _ = this.update(cx, |s, cx| {
                             s.scanning = false;
                             match result {
-                                Ok(player) => {
-                                    s.player = player;
+                                Ok(songs) => {
+                                    s.player.songs = songs;
+                                    s.player.error = None;
+                                    s.menu = None;
                                     s.back.clear();
                                     s.forward.clear();
-                                    s.likes.clear();
+                                    s.likes = s.player.liked();
                                     s.page = Page::Library;
+                                    s.request_search(false, cx);
                                 }
                                 Err(_) => s.player.error = Some("Scan failed".into()),
                             }

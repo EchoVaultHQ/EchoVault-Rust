@@ -27,6 +27,9 @@ impl Clock for Timer {
 
 pub struct Runtime {
     pub db: Library,
+    profile_dir: PathBuf,
+    binary: PathBuf,
+    paths: Arc<std::sync::RwLock<std::collections::HashMap<u64, PathBuf>>>,
     pub images: std::collections::HashMap<i64, std::sync::Arc<gpui::RenderImage>>,
     pub lyrics: std::collections::HashMap<i64, Vec<(u64, String)>>,
     pub songs: Vec<Song>,
@@ -42,6 +45,9 @@ pub struct Runtime {
 impl Drop for Runtime {
     fn drop(&mut self) {
         self.done.store(true, Ordering::Release);
+        if let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -62,6 +68,25 @@ fn silence(path: &Path) -> Result<()> {
 }
 impl Runtime {
     pub fn new(fixture: bool, root: Option<PathBuf>) -> Result<Self> {
+        let profile = if fixture {
+            None
+        } else {
+            #[cfg(windows)]
+            let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+            #[cfg(not(windows))]
+            let root = std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share"))
+                });
+            Some(
+                root.ok_or("missing local application data")?
+                    .join("EchoVault-3"),
+            )
+        };
+        Self::open(fixture, root, profile)
+    }
+    fn open(fixture: bool, root: Option<PathBuf>, profile: Option<PathBuf>) -> Result<Self> {
         let exe = std::env::current_exe()?;
         let target = exe.parent().ok_or("missing runtime directory")?;
         #[cfg(debug_assertions)]
@@ -78,8 +103,12 @@ impl Runtime {
             "engine/echovault-engine-linux-x64"
         });
         let work = tempfile::tempdir()?;
-        let dir = work.path();
-        let mut db = Library::open(&dir.join("library.sqlite"))?;
+        let dir = profile.as_deref().unwrap_or(work.path());
+        if dir.is_symlink() {
+            return Err("profile link rejected".into());
+        }
+        fs::create_dir_all(dir)?;
+        let mut db = Library::open(&dir.join(echovault_storage::DATABASE))?;
         let mut paths = vec![];
         let songs: Vec<Song> = if fixture {
             let file = dir.join("silence.wav");
@@ -119,29 +148,10 @@ impl Runtime {
                 }
             })
             .collect()
-        } else if let Some(root) = root {
-            let root = root.canonicalize()?;
-            let covers = dir.join("covers");
-            fs::create_dir(&covers)?;
-            let mut batch = vec![];
-            library_scan(
-                &binary,
-                dir,
-                &[root.to_str().ok_or("invalid root")?],
-                &[".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus", ".aiff"],
-                covers.to_str().ok_or("invalid profile")?,
-                |e| {
-                    batch.push(e);
-                    if batch.len() >= 256 {
-                        db.ingest(&root, &batch, || false)
-                            .map_err(|_| echovault_engine::Error::Malformed)?;
-                        batch.clear();
-                    }
-                    Ok(())
-                },
-            )
-            .map_err(|e| format!("scan failed {e:?}"))?;
-            db.ingest(&root, &batch, || false)?;
+        } else {
+            if let Some(root) = root {
+                scan(&binary, dir, &mut db, root)?;
+            }
             let mut songs = vec![];
             loop {
                 let page = db.search("", 200, songs.len() as u32)?;
@@ -156,8 +166,6 @@ impl Runtime {
                 songs.extend(page);
             }
             songs
-        } else {
-            vec![]
         };
         if fixture {
             let rows=songs.iter().map(|s|serde_json::json!({"event":"library_file","path":dir.join(format!("{}.wav",s.id)),"tags":{"title":s.title,"artist":s.artist,"album":s.album}})).collect::<Vec<_>>();
@@ -207,20 +215,46 @@ impl Runtime {
                 }
             }
         }
-        let local = NativeTransport::new(binary, dir.to_owned(), move |id| {
-            paths.iter().find(|p| p.0 == id).map(|p| p.1.clone())
+        let paths = Arc::new(std::sync::RwLock::new(
+            paths
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>(),
+        ));
+        let resolve = paths.clone();
+        let local = NativeTransport::new(binary.clone(), work.path().to_owned(), move |id| {
+            resolve.read().ok()?.get(&id).cloned()
         });
         let (port, mut owner) = Player::new(Timer(Instant::now()), local, UnsupportedTransport);
+        let saved = dir.join("playback-v1.json");
+        let preserve =
+            !fixture && (saved.is_symlink() || (saved.is_file() && owner.restore(&saved).is_err()));
         let view = owner.view();
+        let serial = view
+            .latest()
+            .queue
+            .entries()
+            .iter()
+            .map(|e| e.occurrence.0)
+            .max()
+            .unwrap_or(0);
         let done = Arc::new(AtomicBool::new(false));
         let quit = done.clone();
         let stop = port.clone();
         let worker = thread::spawn(move || {
             while !quit.load(Ordering::Acquire) {
                 owner.drain();
-                thread::park_timeout(Duration::from_millis(12));
+                thread::park_timeout(Duration::from_millis(
+                    if owner.snapshot().phase == echovault_core::Phase::Stopped {
+                        100
+                    } else {
+                        12
+                    },
+                ));
             }
             owner.drain();
+            if !fixture && !preserve && owner.save(&saved).is_err() {
+                eprintln!("Unable to save playback session");
+            }
             let _ = stop.try_send(Command::Stop);
             owner.drain();
         });
@@ -232,8 +266,11 @@ impl Runtime {
             view,
             port,
             fixture,
-            error: None,
-            serial: 0,
+            error: preserve.then(||"Could not restore playback. The original session was preserved. Session saving is disabled.".into()),
+            serial,
+            profile_dir: dir.to_owned(),
+            binary,
+            paths,
             done,
             worker: Some(worker),
             _work: work,
@@ -245,6 +282,9 @@ impl Runtime {
             .try_send(cmd)
             .err()
             .map(|_| "Playback busy".into());
+        if let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
     }
     pub fn entry(&mut self, index: usize) -> Entry {
         self.serial += 1;
@@ -259,5 +299,148 @@ impl Runtime {
     pub fn current(&self) -> Option<usize> {
         let id = self.view.latest().entry.as_ref()?.edition;
         self.songs.iter().position(|s| s.id as u64 == id.0)
+    }
+}
+
+fn scan(binary: &Path, dir: &Path, db: &mut Library, root: PathBuf) -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = root.canonicalize()?;
+    let covers = dir.join("covers");
+    fs::create_dir_all(&covers)?;
+    let mut batch = vec![];
+    library_scan(
+        binary,
+        scratch.path(),
+        &[root.to_str().ok_or("invalid root")?],
+        &[".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus", ".aiff"],
+        covers.to_str().ok_or("invalid profile")?,
+        |e| {
+            batch.push(e);
+            if batch.len() >= 256 {
+                db.ingest(&root, &batch, || false)
+                    .map_err(|_| echovault_engine::Error::Malformed)?;
+                batch.clear();
+            }
+            Ok(())
+        },
+    )
+    .map_err(|e| format!("scan failed {e:?}"))?;
+    db.ingest(&root, &batch, || false)?;
+
+    Ok(())
+}
+
+impl Runtime {
+    pub fn index_path(&self) -> PathBuf {
+        self.profile_dir.join(echovault_storage::DATABASE)
+    }
+    pub fn liked(&self) -> Vec<usize> {
+        let liked = self.db.liked_ids().unwrap_or_default();
+        self.songs
+            .iter()
+            .enumerate()
+            .filter_map(|(n, s)| liked.binary_search(&s.id).is_ok().then_some(n))
+            .collect()
+    }
+    pub fn importer(&self) -> impl FnOnce(PathBuf) -> Result<Vec<Song>> + Send + use<> {
+        let dir = self.profile_dir.clone();
+        let binary = self.binary.clone();
+        let paths = self.paths.clone();
+        move |root| {
+            let mut db = Library::open(&dir.join(echovault_storage::DATABASE))?;
+            scan(&binary, &dir, &mut db, root)?;
+            let mut songs = vec![];
+            let mut available = std::collections::HashMap::new();
+            loop {
+                let page = db.search("", 200, songs.len() as u32)?;
+                if page.is_empty() {
+                    break;
+                }
+                for song in &page {
+                    if let Some(path) = db.paths(song.id)?.into_iter().find(|p| p.is_file()) {
+                        available.insert(song.id as u64, path);
+                    }
+                }
+                songs.extend(page);
+            }
+            paths
+                .write()
+                .map_err(|_| "path lookup unavailable")?
+                .extend(available);
+            Ok(songs)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires the pinned engine and default device"]
+    fn generated_folder_during_playback() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let profile = dir.path().join("new");
+        let one = dir.path().join("first");
+        let two = dir.path().join("second");
+        fs::create_dir(&one)?;
+        fs::create_dir(&two)?;
+        silence(&one.join("rain.wav"))?;
+        fs::copy(one.join("rain.wav"), two.join("alternate.wav"))?;
+        let mut app = Runtime::open(false, Some(one), Some(profile.clone()))?;
+        assert_eq!(app.songs.len(), 1);
+        let entry = app.entry(0);
+        app.send(Command::Play(entry.clone()));
+        let until = Instant::now() + Duration::from_secs(5);
+        while app.view.latest().phase != echovault_core::Phase::Playing {
+            assert!(Instant::now() < until, "no confirmed playback");
+            thread::sleep(Duration::from_millis(30));
+        }
+        let session = app.view.latest().session;
+        let more = app.importer()(two)?;
+        assert_eq!(more.len(), 1);
+        assert_eq!(app.db.paths(more[0].id)?.len(), 2);
+        assert_eq!(app.view.latest().session, session);
+        assert_eq!(app.view.latest().phase, echovault_core::Phase::Playing);
+        app.db.like(more[0].id, true)?;
+        drop(app);
+        let restored = Runtime::open(false, None, Some(profile))?;
+        assert_eq!(restored.view.latest().phase, echovault_core::Phase::Paused);
+        assert_eq!(restored.view.latest().entry, Some(entry));
+        assert_eq!(restored.liked(), [0]);
+        Ok(())
+    }
+    #[test]
+    fn malformed_session_preserved() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("playback-v1.json");
+        fs::write(&file, b"incomplete")?;
+        let app = Runtime::open(false, None, Some(dir.path().to_owned()))?;
+        assert!(app.error.is_some());
+        assert!(app.view.latest().entry.is_none());
+        drop(app);
+        assert_eq!(fs::read(file)?, b"incomplete");
+        Ok(())
+    }
+    #[test]
+    fn isolated_restart_keeps_library_and_settings() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("3.x");
+        let original = dir.path().join("2.x");
+        fs::create_dir(&original)?;
+        let app = Runtime::open(false, None, Some(path.clone()))?;
+        app.db.create_list("夜")?;
+        app.db.set_profile("Test", None)?;
+        app.db.preference("locale", Some("ja"))?;
+        drop(app);
+        let reopened = Runtime::open(false, None, Some(path))?;
+        assert_eq!(reopened.db.playlists()?[0].name, "夜");
+        assert_eq!(reopened.db.profile()?.0, "Test");
+        assert_eq!(
+            reopened.db.preference("locale", None)?.as_deref(),
+            Some("ja")
+        );
+        assert_eq!(original.read_dir()?.count(), 0);
+        assert!(reopened.view.latest().entry.is_none());
+        Ok(())
     }
 }

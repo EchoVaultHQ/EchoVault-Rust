@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod ipc;
+mod measure;
 mod platform;
 mod runtime;
 mod surfaces;
@@ -57,6 +58,10 @@ struct Shell {
     back: Vec<Page>,
     forward: Vec<Page>,
     query: String,
+    matches: Vec<usize>,
+    searching: bool,
+    expanded: bool,
+    search_task: Option<Task<()>>,
     layout: Layout,
     light: bool,
     ja: bool,
@@ -236,15 +241,39 @@ impl Shell {
                 .player
                 .send(Command::Control(Operation::Seek(Duration::from_millis(t)))),
             Panel(p) => self.layout.toggle(p),
-            Theme => self.light = !self.light,
-            Locale => self.ja = !self.ja,
+            Theme => {
+                self.light = !self.light;
+                let _ = self
+                    .player
+                    .db
+                    .preference("theme", Some(if self.light { "paper" } else { "obsidian" }));
+            }
+            Locale => {
+                self.ja = !self.ja;
+                let _ = self
+                    .player
+                    .db
+                    .preference("locale", Some(if self.ja { "ja" } else { "en" }));
+            }
             Tour(n) => {
+                if n.is_none() || n == Some(9) {
+                    let _ = self
+                        .player
+                        .db
+                        .preference("onboarding-completed:v1", Some("1"));
+                }
                 self.tour = n.filter(|v| *v < 9);
                 if n == Some(9) {
                     self.act(Go(Page::Media), w);
                 }
             }
-            Motion => self.layout.reduced_motion = !self.layout.reduced_motion,
+            Motion => {
+                self.layout.reduced_motion = !self.layout.reduced_motion;
+                let _ = self.player.db.preference(
+                    "motion",
+                    Some(if self.layout.reduced_motion { "0" } else { "1" }),
+                );
+            }
             Menu(i) => self.menu = Some(i),
             Membership(i, target) => {
                 let db = &self.player.db;
@@ -333,6 +362,55 @@ impl Shell {
         }
         "accepted"
     }
+    fn request_search(&mut self, all: bool, cx: &mut Context<Self>) {
+        self.search_task.take();
+        self.expanded = all;
+        self.matches.clear();
+        self.searching = !self.query.trim().is_empty();
+        cx.notify();
+        if !self.searching {
+            return;
+        }
+        let q = self.query.clone();
+        let path = self.player.index_path();
+        self.search_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(35))
+                .await;
+            let query = q.clone();
+            let ids = cx
+                .background_executor()
+                .spawn(async move {
+                    echovault_storage::library::matching_tracks(
+                        &path,
+                        &query,
+                        if all { 100000 } else { 9 },
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.query != q || s.expanded != all {
+                    return;
+                }
+                s.searching = false;
+                match ids {
+                    Ok(ids) => {
+                        s.matches = ids
+                            .into_iter()
+                            .filter_map(|id| {
+                                s.player
+                                    .songs
+                                    .binary_search_by_key(&id, |song| song.id)
+                                    .ok()
+                            })
+                            .collect()
+                    }
+                    Err(_) => s.player.error = Some("Library search unavailable".into()),
+                }
+                cx.notify();
+            });
+        }));
+    }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let a = match k.key.as_str() {
@@ -352,6 +430,7 @@ impl Shell {
             _ if self.page == Page::Search => {
                 if k.key == "backspace" {
                     self.query.pop();
+                    self.request_search(false, cx);
                 } else if k.key == "enter" {
                     if let Some(i) = self.filtered().first() {
                         self.act(Intent::Play(*i), w);
@@ -361,6 +440,7 @@ impl Shell {
                     && self.query.len() < 128
                 {
                     self.query.push_str(c);
+                    self.request_search(false, cx);
                 }
                 cx.notify();
                 return;
@@ -613,12 +693,23 @@ impl Render for Shell {
                     ),
             );
         }
-        root.child(self.top(cx))
-            .child(middle.relative())
-            .child(self.player_bar(width, cx))
+        root.when_some(self.player.error.clone(), |root, error| {
+            root.child(
+                div()
+                    .px_4()
+                    .py_1()
+                    .bg(self.color(2))
+                    .text_color(rgb(0xe5594a))
+                    .child(error),
+            )
+        })
+        .child(self.top(cx))
+        .child(middle.relative())
+        .child(self.player_bar(width, cx))
     }
 }
 fn main() -> echovault_storage::Result<()> {
+    let start = std::time::Instant::now();
     if std::env::args().any(|s| s == "--probe-offline") {
         let mut runtime = Runtime::new(true, None)?;
         let first = runtime.entry(0);
@@ -641,7 +732,8 @@ fn main() -> echovault_storage::Result<()> {
         if runtime.db.search("Still", 5, 0)?.len() != 1 || first.edition.0 != 1 {
             return Err("storage offline probe failed".into());
         }
-        println!("PASS offline engine and storage");
+        echovault_storage::rehearse_migration()?;
+        println!("PASS offline engine, storage, migration and rollback");
         return Ok(());
     }
     let fixture = std::env::args().any(|s| s == "--fixture");
@@ -684,16 +776,33 @@ fn main() -> echovault_storage::Result<()> {
                     if fixture && std::env::args().any(|a| a == "--verify") {
                         verify(0, window, cx);
                     }
+                    if fixture && std::env::args().any(|s| s == "--timing") {
+                        measure::launch(start, window, cx);
+                    }
+                    if fixture && std::env::args().any(|s| s == "--frames") {
+                        measure::frames(vec![], start, window, cx);
+                    }
+                    let mut soak = if fixture {
+                        measure::Soak::from_args()
+                    } else {
+                        None
+                    };
                     let handle = window.window_handle();
                     let mut platform = platform::Desktop::new(window);
                     cx.spawn(async move |this, cx| {
                         let mut revision = 0;
+                        let mut interval = 80;
                         loop {
                             cx.background_executor()
-                                .timer(Duration::from_millis(80))
+                                .timer(Duration::from_millis(interval))
                                 .await;
                             let _ = handle.update(cx, |_, w, cx| {
-                                this.update(cx, |shell, _| platform.poll(shell, w))
+                                this.update(cx, |shell, _| {
+                                    platform.poll(shell, w);
+                                    if let Some(test) = &mut soak {
+                                        test.tick(shell, w);
+                                    }
+                                })
                             });
                             let _ = owner.poll(|command| {
                                 handle
@@ -709,7 +818,13 @@ fn main() -> echovault_storage::Result<()> {
                             });
                             if this
                                 .update(cx, |s: &mut Shell, cx| {
-                                    let current = s.player.view.latest().revision;
+                                    let snapshot = s.player.view.latest();
+                                    interval = if snapshot.phase == Phase::Stopped {
+                                        250
+                                    } else {
+                                        80
+                                    };
+                                    let current = snapshot.revision;
                                     if current != revision {
                                         revision = current;
                                         cx.notify();
@@ -722,21 +837,36 @@ fn main() -> echovault_storage::Result<()> {
                         }
                     })
                     .detach();
+                    let setting = |key| player.db.preference(key, None).ok().flatten();
+                    let tour = (player.songs.is_empty()
+                        && setting("onboarding-completed:v1").is_none())
+                    .then_some(0);
+                    let light = setting("theme").as_deref() == Some("paper");
+                    let ja = setting("locale").as_deref() == Some("ja");
+                    let reduced_motion = setting("motion").as_deref() == Some("0");
+                    let likes = player.liked();
                     Shell {
-                        tour: player.songs.is_empty().then_some(0),
+                        tour,
                         player,
                         focus,
                         page: Page::Home,
                         back: vec![],
                         forward: vec![],
                         query: String::new(),
-                        layout: Layout::default(),
-                        light: false,
-                        ja: false,
+                        matches: vec![],
+                        searching: false,
+                        expanded: false,
+                        search_task: None,
+                        layout: Layout {
+                            reduced_motion,
+                            ..Default::default()
+                        },
+                        light,
+                        ja,
                         mini: false,
                         scanning: false,
                         menu: None,
-                        likes: vec![],
+                        likes,
                         art: (0..12).map(art).collect(),
                     }
                 })
@@ -766,7 +896,13 @@ fn verify(frame: usize, window: &mut Window, cx: &mut Context<Shell>) {
  16=>s.act(Go(Artists),w),
  22=>s.act(Go(Artist(0)),w),
  25=>s.act(Go(Album(1)),w),
- 30=>{s.act(Go(Search),w);s.query="moon".into();assert_eq!(s.filtered(),vec![2]);},
+ 30=>{
+    s.act(Go(Search),w);
+    s.query="distant".into();
+    s.request_search(false,cx);
+    s.query="moon".into();
+    s.request_search(false,cx);
+ },
  36=>s.act(Menu(2),w),
  40=>{s.act(Like(2),w);s.act(Membership(2,None),w);s.act(Go(Playlist(1)),w);assert_eq!(s.filtered(),vec![2]);},
  46=>s.act(Go(Apple),w),
@@ -779,12 +915,14 @@ fn verify(frame: usize, window: &mut Window, cx: &mut Context<Shell>) {
  88=>s.act(Go(Immersive),w),
  94=>s.act(Mini,w),
  101=>{assert_eq!(s.player.current(),Some(0));assert_eq!(s.player.view.latest().queue.entries().len(),2);s.act(Mini,w);},
- 112.. if s.player.view.latest().phase==Phase::Playing && s.player.view.latest().position.elapsed>Duration::ZERO=>{
+ 112.. if !s.searching && s.player.view.latest().phase==Phase::Playing && s.player.view.latest().position.elapsed>Duration::ZERO=>{
+ assert_eq!(s.matches,vec![2]);
  println!("PASS Home Library Artists Album Search Apple Settings EN JA panels mini scale={} phase={:?} elapsed={:?}",w.scale_factor(),s.player.view.latest().phase,s.player.view.latest().position.elapsed);
  w.remove_window();return;},
- 450=>{println!("FAIL {:?}",s.player.view.latest().phase);w.remove_window();return;},
+ 450=>panic!("fixture failed {:?}",s.player.view.latest().phase),
  _=>{}
  }
- cx.notify();verify(frame+1,w,cx);
+ cx.notify();
+ verify(frame+1,w,cx);
  });
 }

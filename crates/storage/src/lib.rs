@@ -287,5 +287,7 @@ fn import(
 mod jobs;
 pub mod library;
 pub mod playlist;
+mod rehearsal;
 #[cfg(test)]
 mod tests;
+pub use rehearsal::rehearse_migration;

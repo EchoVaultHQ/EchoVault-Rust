@@ -23,7 +23,7 @@ impl Library {
         db.busy_timeout(Duration::from_secs(2))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 4 {
+        if version > 5 {
             return Err("newer schema".into());
         }
         if version < 2 {
@@ -52,6 +52,20 @@ impl Library {
         }
         if version < 4 {
             db.execute_batch("BEGIN; CREATE TABLE jobs(id INTEGER PRIMARY KEY,input TEXT UNIQUE NOT NULL,output TEXT UNIQUE) STRICT; PRAGMA user_version=4; COMMIT;")?;
+        }
+        if version < 5 {
+            db.execute_batch("BEGIN;
+ CREATE VIRTUAL TABLE substrings USING fts5(title,artist,album,content='tracks',content_rowid='id',tokenize='trigram');
+ INSERT INTO substrings(substrings) VALUES('rebuild');
+ CREATE TRIGGER sub_add AFTER INSERT ON tracks BEGIN
+ INSERT INTO substrings(rowid,title,artist,album) VALUES(new.id,new.title,new.artist,new.album); END;
+ CREATE TRIGGER sub_drop AFTER DELETE ON tracks BEGIN
+ INSERT INTO substrings(substrings,rowid,title,artist,album) VALUES('delete',old.id,old.title,old.artist,old.album); END;
+ CREATE TRIGGER sub_change AFTER UPDATE OF title,artist,album ON tracks BEGIN
+ INSERT INTO substrings(substrings,rowid,title,artist,album) VALUES('delete',old.id,old.title,old.artist,old.album);
+ INSERT INTO substrings(rowid,title,artist,album) VALUES(new.id,new.title,new.artist,new.album); END;
+ CREATE INDEX title_order ON tracks(lower(title),id);
+ PRAGMA user_version=5; COMMIT;")?;
         }
         Ok(Self(db))
     }
@@ -207,4 +221,65 @@ impl WatchBatch {
     pub fn take(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.0).into_iter().collect()
     }
+}
+
+impl Library {
+    pub fn preference(&self, key: &str, change: Option<&str>) -> Result<Option<String>> {
+        if !matches!(
+            key,
+            "locale" | "theme" | "motion" | "onboarding-completed:v1"
+        ) {
+            return Err("unsupported setting".into());
+        }
+        if let Some(value) = change {
+            if !matches!(
+                (key, value),
+                ("locale", "ja" | "en")
+                    | ("theme", "paper" | "obsidian" | "album")
+                    | ("motion" | "onboarding-completed:v1", "1" | "0")
+            ) {
+                return Err("invalid setting".into());
+            }
+            self.0.execute("INSERT INTO preferences VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value])?;
+        }
+        Ok(self
+            .0
+            .query_row("SELECT value FROM preferences WHERE key=?", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+    pub fn liked_ids(&self) -> Result<Vec<i64>> {
+        Ok(self
+            .0
+            .prepare("SELECT id FROM tracks WHERE isLiked=1 ORDER BY id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+/// Open a short-lived read snapshot on the search worker. The original global
+/// picker uses infix matching and title order, including for short CJK queries.
+pub fn matching_tracks(path: &Path, query: &str, limit: i64) -> Result<Vec<i64>> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Ok(vec![]);
+    }
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::from_millis(250))?;
+    let (sql, needle) = if q.chars().count() >= 3 && !q.contains(['%', '_']) {
+        (
+            "SELECT t.id FROM substrings s JOIN tracks t ON s.rowid=t.id WHERE substrings MATCH ?1 ORDER BY lower(t.title),t.id LIMIT ?2",
+            format!("\"{}\"", q.replace('"', "\"\"")),
+        )
+    } else {
+        (
+            "SELECT id FROM tracks WHERE lower(title) LIKE ?1 OR lower(artist) LIKE ?1 OR lower(album) LIKE ?1 ORDER BY lower(title),id LIMIT ?2",
+            format!("%{q}%"),
+        )
+    };
+    let mut stmt = db.prepare(sql)?;
+    Ok(stmt
+        .query_map(params![needle, limit.clamp(1, 100000)], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }

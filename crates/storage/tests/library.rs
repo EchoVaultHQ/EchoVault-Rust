@@ -53,3 +53,19 @@ fn scans_and_editions() -> Result<()> {
     assert_eq!(watcher.take().len(), 2);
     Ok(())
 }
+
+#[test]
+fn desktop_substring_preview() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("v3");
+    let mut db = Library::open(&path)?;
+    for id in (0..10).rev() {
+        db.ingest(temp.path(),&[json!({"event":"library_file","path":temp.path().join(id.to_string()),"tags":{"title":format!("Nocturne {id}"),"artist":"夕暮れの海"}})],||false)?;
+    }
+    for q in ["ctur", "ct", "暮れの", "海"] {
+        let ids = echovault_storage::library::matching_tracks(&path, q, 8)?;
+        assert_eq!(ids, vec![10, 9, 8, 7, 6, 5, 4, 3]);
+    }
+    assert!(echovault_storage::library::matching_tracks(&path, "  ", 8)?.is_empty());
+    Ok(())
+}

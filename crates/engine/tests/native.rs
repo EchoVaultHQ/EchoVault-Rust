@@ -317,13 +317,28 @@ fn search_during_playback() {
     fs::create_dir(&dir).unwrap();
     let fixture = Fixture(dir);
     let root = &fixture.0;
-    let mut db = echovault_storage::library::Library::open(&root.join("library.db")).unwrap();
+    let database = root.join("library.db");
+    let mut db = echovault_storage::library::Library::open(&database).unwrap();
     let started = Instant::now();
     for block in 0..400 {
         let rows:Vec<_>=(block*250..block*250+250).map(|i|serde_json::json!({"event":"library_file","path":root.join(format!("{i}.wav")),"hash":i.to_string(),"tags":{"title":format!("Rain track{i}"),"artist":"音楽"}})).collect();
         db.ingest(root, &rows, || false).unwrap();
     }
     println!("100k ingest {:?}", started.elapsed());
+    // Distinct file locations with identical content must not alter result counts.
+    let copies=(0..100).map(|i|serde_json::json!({"event":"library_file","path":root.join(format!("copy-{i}.wav")),"hash":i.to_string()})).collect::<Vec<_>>();
+    db.ingest(root, &copies, || false).unwrap();
+    assert_eq!(db.paths(1).unwrap().len(), 2);
+    drop(db);
+    let db = echovault_storage::library::Library::open(&database).unwrap();
+    let scan_root = root.join("generated");
+    let covers = root.join("covers");
+    fs::create_dir(&scan_root).unwrap();
+    fs::create_dir(&covers).unwrap();
+    let silent = silence(48000);
+    for i in 0..24 {
+        fs::write(scan_root.join(format!("copy{i}.wav")), &silent).unwrap();
+    }
     let file = root.join("silence.wav");
     fs::write(&file, silence(48000)).unwrap();
     let mut engine = Engine::start(&binary, root, Mode::Playback).unwrap();
@@ -333,6 +348,31 @@ fn search_during_playback() {
     engine.request(Command::Play, |_| {}).unwrap();
     let mut samples = vec![];
     let mut positions = vec![];
+    let binary_copy = binary.clone();
+    let work = root.to_path_buf();
+    let (start_scan, wait) = std::sync::mpsc::channel();
+    let mut trigger = Some(start_scan);
+    let scanner = std::thread::spawn(move || {
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut events = vec![];
+        library_scan(
+            &binary_copy,
+            &work,
+            &[scan_root.to_str().unwrap()],
+            &[".wav"],
+            covers.to_str().unwrap(),
+            |data| {
+                if data["event"] == "library_file" {
+                    events.push(data);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(events.len(), 24);
+        let mut writer = echovault_storage::library::Library::open(&database).unwrap();
+        writer.ingest(&scan_root, &events, || false).unwrap();
+    });
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(3) {
         while let Some(ev) = engine.poll().unwrap() {
@@ -341,22 +381,41 @@ fn search_during_playback() {
                 positions.push(ms);
             }
         }
-        if !positions.is_empty() {
-            let query = if samples.len() % 2 == 0 {
-                "rain"
-            } else {
-                "track99"
+        if !positions.is_empty() && samples.len() < 200 {
+            if let Some(tx) = trigger.take() {
+                tx.send(()).unwrap();
+            }
+            let n = samples.len() % 100;
+            let (query, expected) = match n % 5 {
+                0 => ("音楽".to_owned(), 50),
+                1 => ("rain".to_owned(), 50),
+                2 => (format!("track{}", 10000 + n), 1),
+                3 => (format!("missing{n}"), 0),
+                _ => (format!("track{}", 100 + n), 50),
             };
             let now = Instant::now();
-            assert_eq!(db.search(query, 50, 0).unwrap().len(), 50);
+            assert_eq!(db.search(&query, 50, 0).unwrap().len(), expected);
             samples.push(now.elapsed());
         }
-        std::thread::sleep(Duration::from_millis(15));
+        std::thread::sleep(Duration::from_millis(4));
     }
     engine.request(Command::Stop, |_| {}).unwrap();
     engine.shutdown().unwrap();
+    scanner.join().unwrap();
+    assert_eq!(samples.len(), 200);
+    for (i, run) in samples.as_chunks::<100>().0.iter().enumerate() {
+        let mut sorted = run.to_vec();
+        sorted.sort();
+        println!(
+            "query pass {} n100 p50 {:?} p95 {:?} peak {:?}",
+            i + 1,
+            sorted[49],
+            sorted[94],
+            sorted[99]
+        );
+    }
     samples.sort();
-    assert!(samples.len() > 10 && positions.len() > 10);
+    assert!(positions.len() > 10);
     let gap = positions
         .windows(2)
         .map(|pair| pair[1].saturating_sub(pair[0]))
