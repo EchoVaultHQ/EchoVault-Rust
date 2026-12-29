@@ -3,6 +3,7 @@ mod browse;
 mod controls;
 mod countries;
 mod field;
+mod globe;
 mod home;
 mod icons;
 mod insights;
@@ -102,6 +103,7 @@ struct Shell {
     page: Page,
     back: Vec<Page>,
     forward: Vec<Page>,
+    globe: globe::Globe,
     countries: countries::Countries,
     nav: navigation::Nav,
     insights: insights::Stats,
@@ -822,6 +824,13 @@ impl Render for Shell {
             .px_2()
             .child(self.rail(f32::from(w.viewport_size().height), cx).h_full());
         let panel_width = self.layout.tracks(width as u32).panel_column;
+        if self.page == Page::Map {
+            self.render_map(
+                width - 88. - panel_width as f32,
+                f32::from(w.viewport_size().height),
+                cx,
+            );
+        }
         middle = middle.child(
             self.card()
                 .h_full()
@@ -1103,6 +1112,7 @@ fn main() -> echovault_storage::Result<()> {
                     let likes = player.liked();
                     Shell {
                         controls: Default::default(),
+                        globe: Default::default(),
                         countries: countries::Countries::load(&player),
                         nav: Default::default(),
                         insights: Default::default(),

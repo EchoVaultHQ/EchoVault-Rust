@@ -269,28 +269,4 @@ impl Shell {
                 .child(side),
         )
     }
-    pub fn map_view(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let side = width * (1. + self.nav.zoom as f32 * 0.25);
-        let mut zoom = row()
-            .absolute()
-            .bottom_4()
-            .right_4()
-            .rounded_full()
-            .bg(self.color(2));
-        for (id, label, by) in [("zoom-out", "−", -1), ("zoom-in", "+", 1)] {
-            zoom = zoom.child(
-                row()
-                    .id(id)
-                    .justify_center()
-                    .size(px(36.))
-                    .cursor_pointer()
-                    .child(label)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.nav.zoom = (s.nav.zoom + by).clamp(0, 6);
-                        cx.notify();
-                    })),
-            );
-        }
-        self.country_map(side, cx).child(zoom)
-    }
 }

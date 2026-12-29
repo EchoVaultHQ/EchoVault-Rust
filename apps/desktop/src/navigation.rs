@@ -10,7 +10,6 @@ pub enum Drawer {
 pub struct Nav {
     pub open: Option<Drawer>,
     pub filter: field::Editor,
-    pub zoom: i8,
     creating: bool,
 }
 impl Shell {

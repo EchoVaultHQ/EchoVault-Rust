@@ -10,7 +10,7 @@ pub struct Countries {
     task: Option<Task<()>>,
     cache: BTreeMap<String, ArtistLocation>,
     pub groups: BTreeMap<[u8; 2], Vec<usize>>,
-    centers: BTreeMap<String, [f32; 2]>,
+    pub centers: BTreeMap<String, [f32; 4]>,
     failed: bool,
 }
 impl Countries {
@@ -233,56 +233,7 @@ impl Shell {
     }
     pub fn country_map(&self, side: f32, cx: &mut Context<Self>) -> Div {
         let state = &self.countries;
-        let mut world = div()
-            .relative()
-            .w(px(side))
-            .h(px(side * 0.444))
-            .flex_none()
-            .child(
-                svg()
-                    .size_full()
-                    .data(include_bytes!("../assets/land.svg"))
-                    .text_color(self.color(3)),
-            );
-        let mut buttons = row()
-            .absolute()
-            .bottom_4()
-            .left_4()
-            .max_w(relative(0.7))
-            .gap_1()
-            .flex_wrap();
-        for (i, (&code, tracks)) in state.groups.iter().enumerate() {
-            let name = String::from_utf8_lossy(&code).to_string();
-            let action = Intent::Go(Page::Country(code));
-            if let Some(&[x, y]) = state.centers.get(&name) {
-                world = world.child(
-                    self.button(("map-dot", i), action, cx)
-                        .absolute()
-                        .left(px(x * side / 1000. - 14.))
-                        .top(px(y * side / 1000. - 14.))
-                        .size(px(28.))
-                        .bg(self.color(4))
-                        .text_color(self.color(0))
-                        .text_size(px(11.))
-                        .child(name.clone()),
-                );
-            }
-            buttons = buttons.child(
-                self.button(("country", i), action, cx)
-                    .px_3()
-                    .py_1()
-                    .bg(self.color(2))
-                    .child(format!("{name} · {}", tracks.len())),
-            );
-        }
-        let mut view = col()
-            .relative()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .child(world)
-            .child(buttons);
+        let mut view = self.world_view(side, cx);
         if state.groups.is_empty() && !state.enabled {
             view=view.child(div().absolute().inset_0().flex().items_center().justify_center().child(self.card().items_center().w(px(400.)).max_w_full().gap_3().p_6().shadow_lg().text_center()
                 .child(self.heading(self.tr("Welcome to map view!","マップビューへようこそ"),26.))
@@ -334,9 +285,10 @@ pub fn verify(stage: u8, frame: u8, window: &mut Window, cx: &mut Context<Shell>
         if frame<3{cx.notify();verify(stage,frame+1,w,cx);return;}
         match stage{
             0=>{assert!(!s.countries.enabled);s.act(Intent::Go(Page::Map),w);s.consent(true,cx);assert_eq!(s.countries.groups.len(),3);}
+            1 if !s.globe.ready() && frame<240=>{cx.notify();verify(stage,frame+1,w,cx);return;}
             1=>{capture(w,"countries");s.act(Intent::Go(Page::Country(*b"JP")),w);assert_eq!(s.filtered().len(),4);}
             2=>{s.consent(false,cx);assert_eq!(Countries::load(&s.player).groups.len(),3);s.act(Intent::Go(Page::Stats),w);s.act(Intent::Go(Page::Genre(0)),w);assert_eq!(s.filtered().len(),3);}
-            3=>{println!("PASS opt-in, synthetic artist assignments, country and genre drill-down, opt-out and cache");w.remove_window();return;}
+            3=>{println!("PASS opt-in, synthetic artist assignments, country and genre drill-down, opt-out and cache");s.act(Intent::Go(Page::Map),w);cx.notify();globe::verify(0,0,w,cx);return;}
             _=>unreachable!()
         }
         cx.notify();verify(stage+1,0,w,cx);

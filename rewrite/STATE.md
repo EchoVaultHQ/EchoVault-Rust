@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P10 country lookup, cached results and drill-down tested after 4c09192. See reference-update.md for commands, paths and remaining gaps.
+**Current step** — P10 globe tested after 5e290ec. See reference-update.md for assets, verification and outstanding motion and accessibility work.
 
-**Next action** — Match the map controls, region fills and globe modes using the original public domain assets. Inspect synthetic captures.
+**Next action** — Match the tabbed right panel, now playing and mini controls. Exercise rotated queue order and per-occurrence removal, expanded mini queue and lyrics.
 
 ## Repository boundaries
 

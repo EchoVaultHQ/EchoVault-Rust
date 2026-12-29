@@ -12,6 +12,7 @@ echovault-providers = { path = "../../crates/providers", optional = true }
 echovault-engine = { path = "../../crates/engine", optional = true }
 echovault-apple-music = { path = "../../crates/apple-music", optional = true }
 echovault-storage = { path = "../../crates/storage", optional = true }
+resvg = { version = "0.49", default-features = false, optional = true }
 base64 = { version = "0.23", optional = true }
 unicode-segmentation = { version = "1.14", optional = true }
 icu_collator = { version = "2.4", optional = true }
@@ -36,7 +37,7 @@ echovault-providers = { path = "../../crates/providers", features = ["fixtures"]
 [features]
 snapshots = ["desktop", "gpui_platform/test-support"]
 desktop = [
-    "dep:base64", "dep:unicode-segmentation", "dep:icu_collator", "dep:icu_normalizer",
+    "dep:resvg", "dep:base64", "dep:unicode-segmentation", "dep:icu_collator", "dep:icu_normalizer",
     "dep:echovault-core", "dep:echovault-providers", "dep:echovault-engine",
     "dep:echovault-apple-music", "dep:echovault-storage", "dep:tempfile",
     "dep:jiff", "dep:serde_json", "dep:image", "dep:gpui", "dep:gpui_platform",

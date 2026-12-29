@@ -1535,6 +1535,7 @@ dependencies = [
  "image",
  "jiff",
  "raw-window-handle",
+ "resvg",
  "serde_json",
  "souvlaki",
  "tempfile",
