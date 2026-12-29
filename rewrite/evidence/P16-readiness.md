@@ -2,7 +2,18 @@
 
 Windows x64 development build only. Retain 2.x. Do not publish, migrate a live profile, replace the installed player or change updater channels. The numbered assessment reached P16 with open work. The product has not met the 3.0 requirements.
 
-## Windows x64 test package · 2026-12-29
+## Current Windows x64 test package · 2026-12-30
+
+Source `9ff8109`. Unsigned optimized Windows build for local evaluation. No installer or binary publication. [Apple status](P05-apple.md) and [build environment](../../README.md#building-the-optional-windows-authorization-adapter).
+
+- Folder `target/EchoVault-3-windows-x64-8e048c02e093`. Keep the engine directory alongside echovault.exe. Executable SHA-256 `8e048c02e0930809528229f6e705716ebb9f2d7380a00ba80bc5697ad38b7e6e`.
+- Local archive `target/EchoVault-3-windows-x64-8e048c02e093.zip`, 14,212,817 bytes. SHA-256 `8fd5617d6f349190021e2e805797af0baf09dec544968d6c31dbdf0c4a1b3a49`. Recomputed all four SHA256SUMS entries and verified all five ZIP members against disk.
+- Used the existing pinned Windows toolchain plus wasm32-unknown-unknown and official wasm-bindgen CLI 0.2.131 MSVC archive SHA-256 `35616827d8492f35aaca103a83ef0fe8a8f6b09b0f3996b892a79b80e5aebae2`. Cargo.lock and apps/desktop/Cargo.toml add keyring 3.6.3. Sign-in uses a separate apps/apple-login/Cargo.lock. Build with ECHOVAULT_WASM_BINDGEN set through packaging.
+- Formatting checks passed for both workspaces. Strict Clippy passed for the WASM release target and workspace with all features and targets. Fixed an unnecessary URI conversion and a GPUI test macro collision. `cargo test --workspace --all-features --frozen` passed 94, failed 0 and ignored 7. Separately reran `cargo test --frozen -p echovault-apple-music public_chart_smoke -- --ignored --nocapture` successfully for all six US, IN and JP album/song feeds and sample artwork. The other six opt-in tests were not repeated. See target/parity-mk-{final2,checks,public}.log.
+- `cargo build --frozen --release -p echovault-desktop --features desktop` succeeded. `crates/engine/examples/package.rs` includes WASM dependency licenses. Fixed an empty separator that failed the first license review. `cargo run --frozen -p echovault-engine --example package` passed engine verification and the offline storage/migration probe. See target/parity-mk-package.log.
+- Packaged `--fixture --verify` passed navigation, controls, search, settings, Apple unavailable state, language, library and map checks at scale 1.5. `--apple-auth-check` passed WebView2 startup with the Apple-hosted SDK and Rust module. See target/parity-mk-{gui,auth-final}.log. Launched `--apple-inspect` with 25 public entries and 25 covers (target/inspection-mk.log). Disposable preview disables account access. No live credentials, library or playback tested.
+
+## Previous Windows x64 test package · 2026-12-29
 
 Source `324b0c5` on main. The user requested a production build for testing. The optimized Cargo release is packaged locally and unsigned. No installer, update publication or live migration. Distribution clearance and Apple playback remain open. Earlier package paths below are historical. All commands use the README's pinned Windows SDK and toolchain overrides.
 

@@ -6,7 +6,24 @@ This is the independent repository for the Rust + GPUI rewrite of EchoVault. The
 
 Choose Apple Music in the sidebar, then Browse public charts. Songs can be saved on this device, found in library search and added to the shared queue. Saved in EchoVault is local to the current profile. Album charts currently show metadata only. Use `--apple-inspect` for a disposable library with public charts. It does not import your normal profile or retain saves on exit.
 
-WebView2 is limited to the Apple sign-in surface on Windows. Website login cannot currently authorize EchoVault. No Apple account is needed to try the chart, save and queue features. Personal library sync and protected playback remain blocked. The player will report unavailable for an Apple selection. See the [current integration evidence](rewrite/evidence/P05-apple.md) and [build notes](rewrite/evidence/P16-readiness.md).
+### Connecting your account
+
+Windows builds with the sign-in adapter use a private WebView2 window for MusicKit authorization. Library browsing and queue actions run in the native Rust UI. Public charts work without an account. The adapter has passed an SDK startup check only. Account consent and personal library reads still require live testing. Protected playback and lossless audio remain unavailable.
+
+1. Have the app developer provision a valid [MusicKit developer token](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens) for EchoVault. Keep the signing key outside the app. A personal subscription alone cannot supply this token.
+2. For the Windows test build, open Credential Manager → Windows Credentials → Add a generic credential. Use `EchoVault.MusicKit.Developer` for the address, `developer` for the username and the signed developer JWT as the password. Never use your Apple password, web cookies or signing key here. Replace the JWT on expiry. Do not send it in chat or commit it.
+3. Launch the packaged `echovault.exe` normally. Select **Apple Music → Sign in → Continue with Apple Music**. Complete authorization directly with Apple. EchoVault verifies the storefront before saving the Music User Token in `EchoVault.MusicKit.User`. Select **Library** to browse songs, albums, artists or playlists. Pages are loaded on demand. Only explicit saves and queue selections can retain catalog metadata locally.
+4. **Sign out** clears the active library and removes the stored user grant. It leaves the app credential, saved catalog references and queue intact. If the credential store is unavailable, check the user entry manually. Fixture runs never use those credentials.
+
+### Building the optional Windows authorization adapter
+
+Use the pinned Rust toolchain with the `wasm32-unknown-unknown` standard library, the official [wasm-bindgen CLI 0.2.131](https://github.com/wasm-bindgen/wasm-bindgen/releases/tag/0.2.131) and its matching Rust crates. Once approved and provisioned, cache the separate lockfile with `cargo fetch --locked --manifest-path apps/apple-login/Cargo.toml --target wasm32-unknown-unknown`. Set the following variable before the desktop build below, adjusting for the verified binary location.
+
+```powershell
+$env:ECHOVAULT_WASM_BINDGEN = (Resolve-Path "target/wasm-bindgen-0.2.131-x86_64-pc-windows-msvc/wasm-bindgen.exe").Path
+```
+
+The build script compiles the Rust login module offline and embeds the WebAssembly and generated browser bindings. Without the variable, the build omits the adapter. WebView2 loads Apple's official MusicKit JS SDK at runtime for sign-in only. `echovault.exe --apple-auth-check` checks this path online without reading credentials or requesting authorization. See [integration evidence](rewrite/evidence/P05-apple.md) and [test package](rewrite/evidence/P16-readiness.md).
 
 ## Offline development
 
@@ -37,7 +54,7 @@ See [P10 evidence](rewrite/evidence/P00-parity.md#p10-windows-fixture-checkpoint
 
 ## Start a new Codex chat
 
-Open **EchoVault-rust** as the project. This checkout is on local `main`. The initial handoff has not been pushed, so a fresh clone will not contain it.
+Open **EchoVault-rust** as the project. This checkout is on local `main`. Check the local branch against the rewrite origin. Generated test packages are local only.
 
 > Read AGENTS.md and rewrite/STATE.md. Resume at the recorded substep and follow rewrite/PLAN.md in order. Keep EchoVault read-only. Work locally, do not push, and check the dependency approvals in STATE.md.
 
