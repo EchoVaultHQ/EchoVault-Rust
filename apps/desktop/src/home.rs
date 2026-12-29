@@ -208,7 +208,7 @@ impl Shell {
             && let Some(e) = q
                 .entries()
                 .iter()
-                .find(|e| e.edition.0 == self.player.songs[index].id as u64)
+                .find(|e| matches!(e.source,echovault_domain::SourceId::Local{content} if content==self.player.songs[index].id as u64))
         {
             self.player.send(Command::Select(e.occurrence));
             return;

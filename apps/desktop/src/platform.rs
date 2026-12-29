@@ -142,9 +142,15 @@ impl Desktop {
         self.last = Some(key);
         if changed {
             let current = shell.player.current().map(|i| &shell.player.songs[i]);
+            let apple = shell.player.current_apple();
             #[cfg(windows)]
             if let Some(tray) = &self.tray {
-                let _ = tray.set_tooltip(Some(current.map_or("EchoVault", |s| s.title.as_str())));
+                let _ = tray.set_tooltip(Some(
+                    current
+                        .map(|s| s.title.as_str())
+                        .or_else(|| apple.map(|s| s.title.as_str()))
+                        .unwrap_or("EchoVault"),
+                ));
             }
             if let Some(media) = &mut self.media {
                 let _ = media.set_metadata(
@@ -155,6 +161,15 @@ impl Desktop {
                             album: Some(&s.album),
                             duration: Duration::try_from_secs_f64(s.duration).ok(),
                             cover_url: None,
+                        })
+                        .or_else(|| {
+                            apple.map(|s| MediaMetadata {
+                                title: Some(&s.title),
+                                artist: Some(&s.artist),
+                                album: None,
+                                duration: None,
+                                cover_url: None,
+                            })
                         })
                         .unwrap_or_default(),
                 );

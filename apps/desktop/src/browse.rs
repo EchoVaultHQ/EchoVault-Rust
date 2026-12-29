@@ -781,7 +781,7 @@ impl Shell {
 }
 
 // RenderImage stores BGRA. Weight twelve hue buckets by chroma as in paletteFromPixels.
-fn vibrant(bytes: &[u8]) -> Option<Rgba> {
+pub(super) fn vibrant(bytes: &[u8]) -> Option<Rgba> {
     let mut bins = [[0f64; 4]; 12];
     let mut total = [0f64; 4];
     for p in bytes.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128) {

@@ -208,6 +208,7 @@ impl Shell {
                             return;
                         };
                         let Some(root) = paths.pop() else { return };
+                        apple_web::wait_for_window(cx).await;
                         if this
                             .update(cx, |s, cx| {
                                 s.scanning = true;
@@ -221,6 +222,7 @@ impl Shell {
                             .background_executor()
                             .spawn(async move { importer(root) })
                             .await;
+                        apple_web::wait_for_window(cx).await;
                         let _ = this.update(cx, |s, cx| {
                             s.scanning = false;
                             match result {
@@ -263,7 +265,12 @@ impl Shell {
             Country(_) | Genre(_) | Songs | Search | Liked | Playlist(_) => {
                 return self.collection(width, cx);
             }
-            Apple => self.apple_unavailable(),
+            Apple => {
+                if let Some(child) = self.apple_child(cx) {
+                    return child;
+                }
+                self.apple_page(width, cx)
+            }
             Media => self.media(cx),
             Enhance => col()
                 .child(self.heading("Enhance", 42.))
@@ -310,51 +317,6 @@ impl Shell {
             );
         }
         body
-    }
-    pub(super) fn panel(&self, p: Panel, cx: &mut Context<Self>) -> Div {
-        let mut pane = self.card().w(px(380.)).h_full().p_4().gap_3().child(
-            row()
-                .justify_between()
-                .child(self.heading(
-                    match p {
-                        Panel::Queue => self.tr("Queue", "キュー"),
-                        Panel::Lyrics => self.tr("Lyrics", "歌詞"),
-                        Panel::NowPlaying => self.tr("Now playing", "再生中"),
-                    },
-                    24.,
-                ))
-                .child(self.button("close-panel", Intent::Panel(p), cx).child("×")),
-        );
-        if p == Panel::Queue {
-            let mut list = col().id("items").flex_1().overflow_y_scroll();
-            for (n, e) in self.player.view.latest().queue.entries().iter().enumerate() {
-                if let Some(i) = self
-                    .player
-                    .songs
-                    .iter()
-                    .position(|s| s.id as u64 == e.edition.0)
-                {
-                    list = list.child(
-                        self.button(("queued", n), Intent::Select(e.occurrence), cx)
-                            .justify_start()
-                            .gap_3()
-                            .py_2()
-                            .child(self.cover(i, 40.))
-                            .child(self.player.songs[i].title.clone()),
-                    );
-                }
-            }
-            pane = pane.child(list);
-        } else if let Some(i) = self.player.current() {
-            pane = pane
-                .child(self.cover(i, 320.))
-                .child(self.heading(self.player.songs[i].title.clone(), 28.))
-                .child(self.note(self.player.songs[i].artist.clone()));
-            if p == Panel::Lyrics {
-                pane = pane.child(self.lyric_lines(i, cx));
-            }
-        }
-        pane
     }
 }
 fn clock(t: u64) -> String {

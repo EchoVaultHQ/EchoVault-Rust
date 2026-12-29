@@ -310,7 +310,7 @@ impl Shell {
                 self.color(0),
             ));
         bar =
-            if snap.entry.is_some() {
+            if snap.entry.is_some() || !snap.queue.entries().is_empty() {
                 bar.child(play.id("toggle").cursor_pointer().on_click(cx.listener(
                     |s, _, w, cx| {
                         s.act(Intent::Toggle, w);
@@ -347,7 +347,7 @@ impl Shell {
             .line_height(px(14.))
             .flex_none()
     }
-    fn progress(&self, cx: &mut Context<Self>) -> Div {
+    pub fn progress(&self, cx: &mut Context<Self>) -> Div {
         let snap = self.player.view.latest();
         let duration = self
             .player
@@ -363,6 +363,7 @@ impl Shell {
             .items_end()
             .px_4()
             .pt_3()
+            .when(self.mini, |d| d.pt_0().px_3().h(px(26.)))
             .gap_3()
             .child(self.meter(time(at as u64)).min_w(px(36.)));
         progress = if let Some(session) = snap.session
@@ -438,6 +439,28 @@ impl Shell {
                     cx,
                 ));
             }
+        } else if let Some(song) = self.player.current_apple() {
+            info = info
+                .child(
+                    self.button("apple-current", Intent::Panel(Panel::NowPlaying), cx)
+                        .child(self.apple_tile(&song.source, if small { 40. } else { 60. })),
+                )
+                .child(
+                    col()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(song.title.clone()),
+                        )
+                        .child(self.note(format!("{} · Apple Music", song.artist)))
+                        .child(
+                            self.note(self.tr("Playback unavailable", "再生できません"))
+                                .text_color(rgb(0xe5594a)),
+                        ),
+                );
         } else {
             info = info
                 .child(
@@ -476,16 +499,14 @@ impl Shell {
             VOLUME_2
         }
     }
-    pub fn mini_controls(&self, cx: &mut Context<Self>) -> Div {
-        self.card().size_full().child(self.progress(cx)).child(
-            row()
-                .flex_1()
-                .px_2()
-                .gap_2()
-                .child(self.details(true, cx))
-                .child(self.transport(true, cx))
-                .child(self.icon("exit-mini", MAXIMIZE, Intent::Mini, cx)),
+    pub fn mini_volume(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.slider(
+            "mini-volume",
+            Target::Volume(false),
+            self.player.view.latest().volume as f32 / 10000.,
+            cx,
         )
+        .flex_1()
     }
     pub fn player_bar(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let w = width - 16.;

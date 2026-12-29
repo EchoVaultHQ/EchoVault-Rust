@@ -33,6 +33,7 @@ pub struct Runtime {
     pub images: std::collections::HashMap<i64, std::sync::Arc<gpui::RenderImage>>,
     pub lyrics: std::collections::HashMap<i64, Vec<(u64, String)>>,
     pub songs: Vec<Song>,
+    pub catalog: std::collections::HashMap<SourceId, echovault_storage::catalog::CatalogSong>,
     pub view: PlaybackView,
     pub port: Port,
     pub fixture: bool,
@@ -236,6 +237,22 @@ impl Runtime {
         let preserve =
             !fixture && (saved.is_symlink() || (saved.is_file() && owner.restore(&saved).is_err()));
         let view = owner.view();
+        if !preserve {
+            db.prune_catalog(
+                &view
+                    .latest()
+                    .queue
+                    .entries()
+                    .iter()
+                    .map(|e| e.source.clone())
+                    .collect(),
+            )?;
+        }
+        let catalog = db
+            .catalog_songs()?
+            .into_iter()
+            .map(|s| (s.source.clone(), s))
+            .collect();
         let serial = view
             .latest()
             .queue
@@ -287,6 +304,7 @@ impl Runtime {
         });
         Ok(Self {
             images,
+            catalog,
             lyrics,
             db,
             songs,
@@ -324,8 +342,25 @@ impl Runtime {
         }
     }
     pub fn current(&self) -> Option<usize> {
-        let id = self.view.latest().entry.as_ref()?.edition;
-        self.songs.iter().position(|s| s.id as u64 == id.0)
+        let SourceId::Local { content } = self.view.latest().entry.as_ref()?.source else {
+            return None;
+        };
+        self.songs.iter().position(|s| s.id as u64 == content)
+    }
+    pub fn current_apple(&self) -> Option<&echovault_storage::catalog::CatalogSong> {
+        let snap = self.view.latest();
+        self.catalog.get(&snap.entry.as_ref()?.source)
+    }
+    pub fn catalog_entry(&mut self, song: &echovault_storage::catalog::CatalogSong) -> Entry {
+        self.serial += 1;
+        // Positive SQLite local IDs never occupy the upper half.
+        let id = song.id as u64 | (1u64 << 63);
+        Entry {
+            occurrence: QueueEntryId(self.serial),
+            recording: RecordingId(id),
+            edition: TrackId(id),
+            source: song.source.clone(),
+        }
     }
 }
 

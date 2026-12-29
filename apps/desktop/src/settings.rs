@@ -217,6 +217,7 @@ impl Shell {
                     picture(&data)
                 })
                 .await;
+            apple_web::wait_for_window(cx).await;
             let _ = this.update(cx, |s, cx| {
                 if p.is_some() {
                     s.avatar(p);
@@ -253,7 +254,7 @@ impl Shell {
             .size(px(36.))
             .child(self.avatar_icon(30.))
     }
-    pub fn apple_unavailable(&self) -> Div {
+    pub fn apple_unavailable(&self, cx: &mut Context<Self>) -> Div {
         col()
             .size_full()
             .gap_5()
@@ -276,17 +277,25 @@ impl Shell {
                                     .data(CABLE.as_bytes()),
                             ),
                     )
-                    .child(self.heading(
-                        self.tr(
-                            "Apple Music isn't ready yet",
-                            "Apple Music はまだ準備できていません",
-                        ),
-                        26.,
-                    ))
-                    .child(self.note(self.tr(
-                        "Apple Music playback is unavailable in this build.",
-                        "このバージョンでは Apple Music を再生できません。",
-                    ))),
+                    .child(
+                        self.heading(self.tr("Connect Apple Music", "Apple Music に接続"), 26.),
+                    )
+                    .child(self.note(self.tr("MusicKit authorization is unavailable. Sign-in alone cannot sync or play songs.","MusicKit 認証は未対応です。サインインだけでは同期・再生できません。")))
+                    .child(self.sign_in_button(cx))
+                    .child(row().id("apple-saved-library").cursor_pointer().child(self.tr("Saved in EchoVault","EchoVault に保存"))
+                        .on_click(cx.listener(|s,_,_,cx|{s.apple.show_saved();cx.notify();})))
+                    .child(
+                        row()
+                            .id("public-charts")
+                            .cursor_pointer()
+                            .rounded_full()
+                            .px_4()
+                            .py_2()
+                            .bg(self.color(4))
+                            .text_color(self.color(0))
+                            .child(self.tr("Browse public charts", "公開チャートを見る"))
+                            .on_click(cx.listener(|s, _, _, cx| s.load_chart(cx))),
+                    ),
             )
     }
     fn setting_card(&self, title: &'static str, description: &'static str) -> Div {
@@ -503,10 +512,7 @@ impl Shell {
                 .child(
                     self.setting_card(
                         "Apple Music",
-                        self.tr(
-                            "Apple Music isn't ready yet",
-                            "Apple Music はまだ準備できていません",
-                        ),
+                        self.tr("Connect Apple Music", "Apple Music に接続"),
                     )
                     .child(row().child(self.setting_action(
                         "show-apple",

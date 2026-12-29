@@ -53,6 +53,7 @@ pub enum Command {
     PlayNext(Entry),
     Previous,
     Remove(QueueEntryId),
+    ClearQueue,
     Repeat(Repeat),
     Shuffle(Option<u64>),
     Pin(QueueEntryId, SourceId),
@@ -254,6 +255,12 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
                 }
             }
             Command::Remove(id) => self.remove(id),
+            // Keep the active output playing independently until the next selection.
+            Command::ClearQueue => {
+                let mut empty = Queue::default();
+                empty.repeat = self.state.queue.repeat;
+                self.state.queue = Arc::new(empty);
+            }
             Command::Pin(id, source) => {
                 let mut queue = (*self.state.queue).clone();
                 queue.pin(id, source);
@@ -351,7 +358,10 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
         }
     }
     fn insert(&mut self, entry: Entry, next: bool) {
-        if self.state.entry.is_none() {
+        if self.state.entry.is_none()
+            && self.state.queue.items.is_empty()
+            && entry.source.provider() == Source::Local
+        {
             self.replace(entry);
         } else {
             Arc::make_mut(&mut self.state.queue).insert(entry, next);
@@ -405,6 +415,7 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
 
     fn update_pin(&mut self, queue: Queue) {
         if self.state.entry.is_some()
+            && queue.selected().is_some()
             && self.state.entry.as_ref() != queue.selected()
             && !self.edit_selection(queue.selected().cloned(), true)
         {
@@ -413,7 +424,9 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
         self.state.queue = Arc::new(queue);
     }
     fn advance(&mut self, natural: bool) {
-        if let Some(i) = self.state.queue.next(natural) {
+        if self.state.queue.cursor.is_none() && !self.state.queue.items.is_empty() {
+            self.select(0);
+        } else if let Some(i) = self.state.queue.next(natural) {
             self.select(i);
         } else if natural {
             self.switch(None);

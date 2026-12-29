@@ -286,6 +286,7 @@ fn import(
     Ok(report)
 }
 
+pub mod catalog;
 mod jobs;
 pub mod library;
 pub mod playlist;

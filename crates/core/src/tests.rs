@@ -645,3 +645,41 @@ fn delayed_seek_is_ignored_after_queue_change() {
     assert_eq!(p.state.phase, Phase::Playing);
     assert_eq!(p.state.position.elapsed, Duration::ZERO);
 }
+
+#[test]
+fn visible_queue_starts_at_selection_and_clear_retains_output() {
+    let (tx, mut p) = setup();
+    run(&tx, &mut p, [Enqueue(entry(1)), Enqueue(entry(3)), Next]);
+    let queue = &p.snapshot().queue;
+    assert_eq!(queue.displayed(0), Some(&entry(3)));
+    assert_eq!(queue.displayed(1), Some(&entry(1)));
+    assert_eq!(queue.displayed(2), None);
+    let session = p.snapshot().session;
+    run(&tx, &mut p, [ClearQueue]);
+    assert_eq!(p.snapshot().session, session);
+    assert_eq!(p.snapshot().entry, Some(entry(3)));
+    assert_eq!(p.snapshot().queue.displayed(0), None);
+    run(&tx, &mut p, [Enqueue(entry(4)), Next]);
+    assert_eq!(p.snapshot().entry, Some(entry(4)));
+}
+
+#[test]
+fn signed_out_catalog_queue_never_starts_an_unrelated_local_song() {
+    let (tx, mut p) = setup();
+    run(&tx, &mut p, [Enqueue(entry(2)), Enqueue(entry(3))]);
+    assert!(p.snapshot().entry.is_none());
+    assert_eq!(p.snapshot().queue.entries().len(), 2);
+    run(&tx, &mut p, [Next]);
+    assert_eq!(p.snapshot().entry, Some(entry(2)));
+    assert_eq!(
+        p.snapshot().phase,
+        Phase::Failed(PlaybackError::Unavailable)
+    );
+    assert!(p.local.active.is_none() && p.apple.active.is_none());
+    run(&tx, &mut p, [Next]);
+    assert_eq!(p.snapshot().entry, Some(entry(3)));
+    playing(&tx, &mut p);
+    run(&tx, &mut p, [PlayNext(entry(2))]);
+    assert_eq!(p.snapshot().phase, Phase::Playing);
+    assert_eq!(p.snapshot().queue.entries().len(), 2);
+}

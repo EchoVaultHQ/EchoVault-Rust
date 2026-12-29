@@ -85,7 +85,7 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
             queue: (*self.state.queue).clone(),
             volume: self.state.volume,
             offset: self.state.position.elapsed,
-            resume: self.state.entry.is_some(),
+            resume: self.state.entry.is_some() && self.state.queue.selected().is_some(),
             scrobbled: self.scrobbled,
             generation: self.generation,
         };

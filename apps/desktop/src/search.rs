@@ -260,12 +260,17 @@ impl Shell {
             .filter(|p| p.name.to_lowercase().contains(&q))
             .take(6)
             .collect::<Vec<_>>();
-        if self.matches.is_empty() && artists.is_empty() && playlists.is_empty() {
+        let apple = self.saved_apple_rows(&q, cx);
+        if self.matches.is_empty() && artists.is_empty() && playlists.is_empty() && apple.is_none()
+        {
             return div()
                 .size_full()
                 .child(body.child(self.note(self.tr("No results found", "見つかりませんでした"))));
         }
-        body = body.child(self.note(self.tr("In your library", "ライブラリ内")));
+        body = body.children(apple);
+        if !self.matches.is_empty() || !artists.is_empty() || !playlists.is_empty() {
+            body = body.child(self.note(self.tr("In your library", "ライブラリ内")));
+        }
         if !self.matches.is_empty() {
             body = body.child(
                 row()

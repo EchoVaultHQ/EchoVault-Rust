@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+mod apple;
+mod apple_web;
 mod browse;
 mod controls;
 mod countries;
@@ -10,6 +12,7 @@ mod insights;
 mod ipc;
 mod measure;
 mod navigation;
+mod panels;
 mod platform;
 mod runtime;
 mod search;
@@ -62,6 +65,10 @@ enum Intent {
     Jump(usize),
     PlayGroup(Page, bool),
     Select(echovault_domain::QueueEntryId),
+    Remove(echovault_domain::QueueEntryId),
+    ClearQueue,
+    ShowPanel(Panel),
+    MiniPanel(Panel),
     Shelf(usize, usize),
     Shuffle,
     Repeat,
@@ -95,6 +102,7 @@ enum Intent {
     LyricSeek(i64, u64),
 }
 struct Shell {
+    apple: apple::Discovery,
     player: Runtime,
     home_data: home::HomeData,
     browse: browse::Browse,
@@ -121,6 +129,7 @@ struct Shell {
     light: bool,
     ja: bool,
     mini: bool,
+    compact: panels::Mini,
     scanning: bool,
     tour: Option<usize>,
     menu: Option<usize>,
@@ -210,8 +219,13 @@ impl Shell {
             .child(s.into())
     }
     fn cover(&self, index: usize, side: f32) -> impl IntoElement + use<> {
-        img(self
-            .player
+        img(self.artwork(index))
+            .size(px(side))
+            .rounded(px((side / 10.).min(16.)))
+            .flex_none()
+    }
+    fn artwork(&self, index: usize) -> Arc<RenderImage> {
+        self.player
             .images
             .get(&self.player.songs[index].id)
             .unwrap_or(
@@ -221,10 +235,7 @@ impl Shell {
                     0
                 }],
             )
-            .clone())
-        .size(px(side))
-        .rounded(px((side / 10.).min(16.)))
-        .flex_none()
+            .clone()
     }
     fn button(
         &self,
@@ -344,6 +355,10 @@ impl Shell {
                 self.queue_from(ids, n, None);
             }
             Select(id) => self.player.send(Command::Select(id)),
+            Remove(id) => self.player.send(Command::Remove(id)),
+            ClearQueue => self.player.send(Command::ClearQueue),
+            ShowPanel(p) => self.layout.panel = Some(p),
+            MiniPanel(p) => self.expand_mini(p, w),
             ScrollShelf(id, dir) => self.home_data.scroll(id, dir),
             RefreshHome => self.home_data.reload(&self.player),
             Shelf(id, n) => self.queue_from(self.home_data.shelves[id].clone(), n, Some(id)),
@@ -375,6 +390,9 @@ impl Shell {
                 Phase::Playing => self.player.send(Command::Control(Operation::Pause)),
                 Phase::Paused => self.player.send(Command::Control(Operation::Resume)),
                 Phase::Failed(_) => self.player.send(Command::Recover),
+                Phase::Stopped if !self.player.view.latest().queue.entries().is_empty() => {
+                    self.player.send(Command::Next)
+                }
                 Phase::Stopped if !self.player.songs.is_empty() => self.act(Play(0), w),
                 _ => {}
             },
@@ -387,7 +405,7 @@ impl Shell {
                     && snap
                         .entry
                         .as_ref()
-                        .is_some_and(|e| e.edition.0 == id as u64)
+                        .is_some_and(|e| matches!(e.source,echovault_domain::SourceId::Local{content} if content==id as u64))
                 {
                     self.act(Seek(session, t), w);
                 }
@@ -477,14 +495,7 @@ impl Shell {
                     self.likes.push(i)
                 }
             }
-            Mini => {
-                self.mini = !self.mini;
-                w.resize(if self.mini {
-                    size(px(420.), px(108.))
-                } else {
-                    size(px(1140.), px(740.))
-                });
-            }
+            Mini => self.toggle_mini(w),
         }
         if was != self.page {
             if self.page == Page::Stats {
@@ -561,6 +572,7 @@ impl Shell {
                     )
                 })
                 .await;
+            apple_web::wait_for_window(cx).await;
             let _ = this.update(cx, |s, cx| {
                 if s.query != q || s.expanded != all {
                     return;
@@ -617,6 +629,9 @@ impl Shell {
                 self.menu = None;
                 cx.notify();
                 return;
+            }
+            "escape" if self.mini && self.compact.panel.is_some() => {
+                Intent::MiniPanel(self.compact.panel.unwrap())
             }
             "escape" if self.mini => Intent::Mini,
             "escape" if self.layout.panel.is_some() => Intent::Panel(self.layout.panel.unwrap()),
@@ -769,6 +784,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = f32::from(w.viewport_size().width);
+        self.apple_frame(width);
         let root = col()
             .size_full()
             .bg(self.color(0))
@@ -791,6 +807,7 @@ impl Render for Shell {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::drag_end))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drag_end));
         if self.mini {
+            self.update_backdrop(cx);
             return root.child(self.mini_controls(cx));
         }
         if self.page == Page::Immersive {
@@ -989,7 +1006,8 @@ fn main() -> echovault_storage::Result<()> {
         println!("PASS offline engine, storage, migration and rollback");
         return Ok(());
     }
-    let fixture = std::env::args().any(|s| s == "--fixture");
+    let inspect = std::env::args().any(|s| s == "--apple-inspect");
+    let fixture = inspect || std::env::args().any(|s| s == "--fixture");
     let folder = std::env::args_os()
         .skip_while(|s| s != "--folder")
         .nth(1)
@@ -1024,12 +1042,21 @@ fn main() -> echovault_storage::Result<()> {
                 ..Default::default()
             },
             move |window, cx| {
-                window.set_window_title(if fixture {
+                window.set_window_title(if inspect {
+                    "EchoVault · Apple Music · Native preview"
+                } else if fixture {
                     "EchoVault · Fixture"
                 } else {
                     "EchoVault"
                 });
                 cx.new(move |cx| {
+                    if inspect {
+                        window.activate_window();
+                        cx.on_next_frame(window, |s: &mut Shell, w, cx| {
+                            s.load_chart(cx);
+                            apple::inspect(0, w, cx);
+                        });
+                    }
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
                     if fixture && std::env::args().any(|a| a == "--verify") {
@@ -1055,12 +1082,14 @@ fn main() -> echovault_storage::Result<()> {
                             cx.background_executor()
                                 .timer(Duration::from_millis(interval))
                                 .await;
+                            apple_web::wait_for_window(cx).await;
                             let _ = handle.update(cx, |_, w, cx| {
                                 this.update(cx, |shell, cx| {
                                     if shell.countries.pending {
                                         shell.start_lookup(cx);
                                     }
                                     platform.poll(shell, w);
+                                    shell.apple_tick(cx);
                                     if let Some(test) = &mut soak {
                                         test.tick(shell, w);
                                     }
@@ -1111,6 +1140,7 @@ fn main() -> echovault_storage::Result<()> {
                     let reduced_motion = setting("motion").as_deref() == Some("0");
                     let likes = player.liked();
                     Shell {
+                        apple: Default::default(),
                         controls: Default::default(),
                         globe: Default::default(),
                         countries: countries::Countries::load(&player),
@@ -1123,7 +1153,7 @@ fn main() -> echovault_storage::Result<()> {
                         tour,
                         player,
                         focus,
-                        page: Page::Home,
+                        page: if inspect { Page::Apple } else { Page::Home },
                         back: vec![],
                         forward: vec![],
                         editor: field::Editor::default(),
@@ -1141,6 +1171,7 @@ fn main() -> echovault_storage::Result<()> {
                         light,
                         ja,
                         mini: false,
+                        compact: Default::default(),
                         scanning: false,
                         menu: None,
                         likes,

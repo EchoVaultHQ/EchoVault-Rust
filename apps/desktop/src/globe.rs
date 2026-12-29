@@ -263,6 +263,7 @@ impl Shell {
                 .background_executor()
                 .spawn(async move { paint(view) })
                 .await;
+            apple_web::wait_for_window(cx).await;
             let _ = this.update(cx, |s, cx| {
                 s.globe.presented = Default::default();
                 if let Some(prev) = s.globe.frame.replace(frame) {

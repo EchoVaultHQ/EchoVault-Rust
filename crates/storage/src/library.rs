@@ -74,7 +74,7 @@ impl Library {
         db.busy_timeout(Duration::from_secs(2))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 7 {
+        if version > 8 {
             return Err("newer schema".into());
         }
         if version < 2 {
@@ -127,6 +127,9 @@ impl Library {
             let tx = db.transaction()?;
             tx.execute_batch("CREATE TABLE artist_locations(name TEXT PRIMARY KEY,country TEXT,genres TEXT NOT NULL,manual INTEGER NOT NULL CHECK(manual IN (0,1))) STRICT; PRAGMA user_version=7;")?;
             tx.commit()?;
+        }
+        if version < 8 {
+            crate::catalog::upgrade(&mut db)?;
         }
         Ok(Self(db))
     }

@@ -38,6 +38,14 @@ impl Queue {
     pub fn entries(&self) -> &[Entry] {
         &self.items
     }
+    pub fn current_index(&self) -> Option<usize> {
+        self.cursor
+    }
+    /// Visible queue begins with the selected occurrence, wrapping exactly once.
+    pub fn displayed(&self, n: usize) -> Option<&Entry> {
+        (n < self.items.len())
+            .then(|| &self.items[(self.cursor.unwrap_or(0) + n) % self.items.len()])
+    }
     pub fn selected(&self) -> Option<&Entry> {
         self.cursor.and_then(|i| self.items.get(i))
     }

@@ -153,6 +153,7 @@ impl Shell {
                     .filter(|s| !matches.contains_key(*s))
                     .cloned()
                     .collect::<Vec<_>>();
+                apple_web::wait_for_window(cx).await;
                 if !matches.is_empty()
                     && this
                         .update(cx, |s, cx| s.store_places(matches, cx))
@@ -170,6 +171,7 @@ impl Shell {
                         .background_executor()
                         .spawn(async move { countries::musicbrainz(&artist) })
                         .await;
+                    apple_web::wait_for_window(cx).await;
                     if let Some(found) = found {
                         failures = 0;
                         responses.insert(name, found);
@@ -192,6 +194,7 @@ impl Shell {
                             .await;
                     }
                 }
+                apple_web::wait_for_window(cx).await;
                 if !responses.is_empty()
                     && this
                         .update(cx, |s, cx| s.store_places(responses, cx))

@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 //! Policy for an authorized provider boundary. No tokens, URLs or credentials
-//! cross this interface. The platform owns interactive login and cursor storage.
+//! cross the account interface. The platform owns login and cursor storage.
+//! The separate public chart client only handles public Apple Music links.
+pub mod charts;
 use echovault_domain::*;
 use echovault_providers::{Operation, Transport};
 use std::time::Duration;
