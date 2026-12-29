@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 mod browse;
 mod controls;
+mod field;
 mod home;
 mod icons;
 mod ipc;
 mod measure;
 mod platform;
 mod runtime;
+mod search;
 mod surfaces;
 use echovault_core::{Command, Phase};
 use echovault_desktop::{Layout, Panel};
@@ -87,6 +89,9 @@ struct Shell {
     page: Page,
     back: Vec<Page>,
     forward: Vec<Page>,
+    editor: field::Editor,
+    command_index: usize,
+    command_scroll: ScrollHandle,
     query: String,
     matches: Vec<usize>,
     searching: bool,
@@ -250,6 +255,9 @@ impl Shell {
         use Intent::*;
         self.menu = None;
         let was = self.page;
+        if matches!(a, Go(_) | Back | Forward | Mini) {
+            self.editor.blur();
+        }
         if !matches!(a, SortMenu) {
             self.browse.menu = false;
         }
@@ -496,7 +504,7 @@ impl Shell {
         let path = self.player.index_path();
         self.search_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(35))
+                .timer(Duration::from_millis(if all { 0 } else { 400 }))
                 .await;
             let query = q.clone();
             let ids = cx
@@ -534,8 +542,21 @@ impl Shell {
     }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        if k.key == "k" && (k.modifiers.control || k.modifiers.platform)
+            || k.key == "/" && !self.editor.active
+        {
+            self.editor.start(self.editor.text.clone());
+            self.command_index = 0;
+            self.command_scroll.scroll_to_item(0);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.editor.active {
+            self.search_key(k, w, cx);
+            return;
+        }
         let a = match k.key.as_str() {
-            "k" if k.modifiers.control || k.modifiers.platform => Intent::Go(Page::Search),
             "left" if k.modifiers.alt => Intent::Back,
             "right" if k.modifiers.alt => Intent::Forward,
             "escape" if self.browse.menu => Intent::SortMenu,
@@ -554,24 +575,6 @@ impl Shell {
             "escape" if self.layout.panel.is_some() => Intent::Panel(self.layout.panel.unwrap()),
             "escape" => Intent::Back,
             "f8" => Intent::Toggle,
-            _ if self.page == Page::Search => {
-                if k.key == "backspace" {
-                    self.query.pop();
-                    self.request_search(false, cx);
-                } else if k.key == "enter" {
-                    if let Some(i) = self.filtered().first() {
-                        self.act(Intent::Play(*i), w);
-                    }
-                } else if let Some(c) = &k.key_char
-                    && !k.modifiers.control
-                    && self.query.len() < 128
-                {
-                    self.query.push_str(c);
-                    self.request_search(false, cx);
-                }
-                cx.notify();
-                return;
-            }
             "space" => Intent::Toggle,
             _ if k.modifiers.control || k.modifiers.platform => match k.key.as_str() {
                 "right" => Intent::Next,
@@ -596,18 +599,13 @@ impl Shell {
             "m" => Intent::Mute,
             "s" => Intent::Shuffle,
             "r" => Intent::Repeat,
-            "/" => Intent::Go(Page::Search),
+
             _ => return,
         };
         self.act(a, w);
         cx.notify();
     }
     fn top(&self, cx: &mut Context<Self>) -> Div {
-        let value = if self.page == Page::Search {
-            format!("{}│", self.query)
-        } else {
-            self.tr("Search...", "検索...").into()
-        };
         let title = row()
             .h(px(32.))
             .flex_none()
@@ -658,7 +656,9 @@ impl Shell {
                     .child(self.icon("forward", icons::CHEVRON_RIGHT, Intent::Forward, cx))
                     .child(div().flex_1())
                     .child(
-                        self.button("search", Intent::Go(Page::Search), cx)
+                        row()
+                            .id("search")
+                            .rounded_full()
                             .w(relative(0.42))
                             .max_w(px(520.))
                             .h(px(40.))
@@ -673,8 +673,34 @@ impl Shell {
                                     .data(icons::SEARCH.as_bytes())
                                     .size(px(18.)),
                             )
-                            .child(div().flex_1().truncate().child(value))
-                            .child(self.note("Ctrl K")),
+                            .child(self.field(
+                                if self.page == Page::Settings {
+                                    self.tr("Search settings...", "設定を検索...")
+                                } else {
+                                    self.tr("Search...", "検索...")
+                                },
+                                cx,
+                            ))
+                            .when(self.editor.text.is_empty(), |d| {
+                                d.child(self.note("Ctrl K"))
+                            })
+                            .when(!self.editor.text.is_empty(), |d| {
+                                d.child(
+                                    row()
+                                        .id("clear-search")
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|s, _, w, cx| {
+                                            s.editor.set(String::new());
+                                            s.edited(w, cx);
+                                        }))
+                                        .child(
+                                            svg()
+                                                .data(icons::X.as_bytes())
+                                                .size(px(16.))
+                                                .text_color(self.color(5)),
+                                        ),
+                                )
+                            }),
                     )
                     .child(div().flex_1())
                     .child(self.icon("profile", icons::USER, Intent::Go(Page::Profile), cx))
@@ -755,6 +781,15 @@ impl Render for Shell {
             .text_size(px(14.))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, _, _, cx| {
+                    if s.editor.active {
+                        s.editor.blur();
+                        cx.notify();
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(Self::drag_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::drag_end))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drag_end));
@@ -904,7 +939,8 @@ impl Render for Shell {
         }
         middle = middle
             .children(self.toast(cx))
-            .children(self.control_popup(cx));
+            .children(self.control_popup(cx))
+            .children(self.command_popup(width, cx));
         root.when_some(self.player.error.clone(), |root, error| {
             root.child(
                 div()
@@ -1073,6 +1109,9 @@ fn main() -> echovault_storage::Result<()> {
                         page: Page::Home,
                         back: vec![],
                         forward: vec![],
+                        editor: field::Editor::default(),
+                        command_index: 0,
+                        command_scroll: ScrollHandle::new(),
                         query: String::new(),
                         matches: vec![],
                         searching: false,
@@ -1394,7 +1433,7 @@ fn verify_browse(stage: u8, frame: u32, window: &mut Window, cx: &mut Context<Sh
                 6 if s.player.current()==Some(1) && s.player.view.latest().phase==Phase::Playing && s.player.view.latest().queue.shuffled()=>{
                     assert_eq!(s.player.view.latest().queue.entries().len(),1);
                     println!("PASS Library sorting, artist list, detail, track selection and album shuffle");
-                    w.remove_window();
+                    search::verify(0,0,w,cx);cx.notify();
                     return;
                 }
                 _=>{}

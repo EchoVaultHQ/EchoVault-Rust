@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P10 active. Local checkpoint “Match library sorting, artist groups and album playback” follows e838d45. Windows 29 tests plus native GUI probes and strict Clippy passed. See evidence/reference-update.md.
+**Current step** — P10 search tested at 8263f23 plus the local search changes. See reference-update.md for paths, tests, logs and gaps.
 
-**Next action** — Implement updated TopBar and SearchResults in apps/desktop/src. Exercise commands, localized typing, local artist and playlist results and stale-query cancellation with frozen snapshots.
+**Next action** — Check Apple discovery unavailable state, then profile and settings via the pinned settingsIndex. No live service access.
 
 ## Repository boundaries
 

@@ -816,6 +816,18 @@ fn vibrant(bytes: &[u8]) -> Option<Rgba> {
     })
 }
 
+impl Shell {
+    pub(super) fn search_artists(&self, q: &str) -> Vec<usize> {
+        let groups = &self.browse.artists;
+        groups
+            .order
+            .iter()
+            .map(|&n| groups.entries[n].ids[0])
+            .filter(|&i| self.player.songs[i].artist.to_lowercase().contains(q))
+            .take(6)
+            .collect()
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::{Browse, Page, Song, duration, format_summary, letter};

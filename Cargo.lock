@@ -1538,6 +1538,7 @@ dependencies = [
  "souvlaki",
  "tempfile",
  "tray-icon",
+ "unicode-segmentation",
 ]
 
 [[package]]

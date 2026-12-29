@@ -110,7 +110,7 @@ impl Shell {
         };
         let ids = self.filtered();
         let count = ids.len();
-        let mut body = col().p_6().size_full().gap_4().child(
+        let body = col().p_6().size_full().gap_4().child(
             row()
                 .gap_3()
                 .child(self.heading(title, 46.))
@@ -119,24 +119,8 @@ impl Shell {
         if self.page == Search && self.searching {
             return body.child(self.note(self.tr("Searching…", "検索中…")));
         }
-        if self.page == Search && !self.expanded && self.matches.len() > 8 {
-            body = body.child(
-                row()
-                    .id("expand-search")
-                    .cursor_pointer()
-                    .justify_end()
-                    .child(self.tr("See all songs", "すべての曲を表示"))
-                    .on_click(cx.listener(|s, _, _, cx| s.request_search(true, cx))),
-            );
-        }
         if ids.is_empty() {
             return body.child(self.note(self.tr("No results", "結果がありません")));
-        }
-        if self.page == Search {
-            body = body.child(self.note(self.tr(
-                "Songs   ·   Apple Music unavailable",
-                "曲   ·   Apple Music を利用できません",
-            )));
         }
         body.child(
             uniform_list(
@@ -234,6 +218,7 @@ impl Shell {
             Playlists => self.playlists_page(cx),
             Library | Artists => return self.grid_page(width, cx),
             Artist(_) | Album(_) => return self.detail_page(width, cx),
+            Search if !self.expanded => return self.search_page(width, cx),
             Songs | Search | Liked | Playlist(_) => {
                 return self.collection(width, cx);
             }
