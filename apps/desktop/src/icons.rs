@@ -59,3 +59,7 @@ pub const LINK: &str = include_str!("../assets/icons/link.svg");
 pub const KEYBOARD: &str = include_str!("../assets/icons/keyboard.svg");
 pub const INFO: &str = include_str!("../assets/icons/info.svg");
 pub const CIRCLE_USER: &str = include_str!("../assets/icons/circle-user.svg");
+pub const GLOBE: &str = include_str!("../assets/icons/globe.svg");
+pub const CHART_PIE: &str = include_str!("../assets/icons/chart-pie.svg");
+pub const HARD_DRIVE: &str = include_str!("../assets/icons/hard-drive.svg");
+pub const PLUS: &str = include_str!("../assets/icons/plus.svg");

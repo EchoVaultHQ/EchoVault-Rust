@@ -16,7 +16,7 @@ pub(super) struct HomeData {
     source: Option<usize>,
     restore: Option<Restore>,
     name: String,
-    lists: Vec<(i64, String, usize)>,
+    pub lists: Vec<(i64, String, usize)>,
     failed: bool,
     artists: usize,
     albums: usize,
@@ -476,7 +476,7 @@ impl Shell {
             .text_size(px(40.))
             .child(if n == 0 { "♥" } else { "♫" })
     }
-    fn playlist_link(&self, n: usize) -> (Intent, String, String) {
+    pub(super) fn playlist_link(&self, n: usize) -> (Intent, String, String) {
         if n == 0 {
             return (
                 Intent::Go(Page::Liked),

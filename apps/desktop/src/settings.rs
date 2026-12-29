@@ -109,7 +109,12 @@ impl Shell {
         if self.input != target {
             self.finish_input();
             if target != Target::Search {
-                std::mem::swap(&mut self.editor, &mut self.settings.other);
+                let other = if target == Target::List {
+                    &mut self.nav.filter
+                } else {
+                    &mut self.settings.other
+                };
+                std::mem::swap(&mut self.editor, other);
                 self.input = target;
             }
         }
@@ -118,6 +123,11 @@ impl Shell {
     pub fn finish_input(&mut self) {
         self.editor.blur();
         if self.input == Target::Search {
+            return;
+        }
+        if self.input == Target::List {
+            std::mem::swap(&mut self.editor, &mut self.nav.filter);
+            self.input = Target::Search;
             return;
         }
         let mut left = 40;
@@ -565,7 +575,7 @@ pub fn verify(stage: u8, frame: u8, window: &mut Window, cx: &mut Context<Shell>
             3=>{capture(w,"profile");s.act(Intent::Tab(1),w);}
             4=>{assert_eq!(Settings::load(&s.player).tab,1);s.act(Intent::Tab(3),w);}
             5=>{capture(w,"connectors");s.act(Intent::Tab(0),w);s.act(Intent::Locale,w);}
-            6=>{capture(w,"general-ja");s.act(Intent::Locale,w);println!("PASS Apple unavailable state, Unicode display name, settings tabs, persisted selection and JA");w.remove_window();return;}
+            6=>{capture(w,"general-ja");s.act(Intent::Locale,w);println!("PASS Apple unavailable state, Unicode display name, settings tabs, persisted selection and JA");s.act(Intent::Go(Page::Stats),w);cx.notify();navigation::verify(0,0,w,cx);return;}
             _=>unreachable!()
         }
         cx.notify();verify(stage+1,0,w,cx);

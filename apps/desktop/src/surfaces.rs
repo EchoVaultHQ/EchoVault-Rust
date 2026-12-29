@@ -215,6 +215,8 @@ impl Shell {
         use Page::*;
         let page = match self.page {
             Home => self.home(width, cx),
+            Map => return self.map_view(width, cx),
+            Stats => self.stats_page(width, cx),
             Playlists => self.playlists_page(cx),
             Library | Artists => return self.grid_page(width, cx),
             Artist(_) | Album(_) => return self.detail_page(width, cx),

@@ -7,6 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 pub enum Target {
     Search,
     Name,
+    List,
 }
 type FieldLayout = Rc<RefCell<Option<(ShapedLine, Point<Pixels>)>>>;
 #[derive(Default)]
@@ -115,6 +116,9 @@ impl Shell {
         let view = cx.entity();
         let e = if target == self.input {
             &self.editor
+        } else if target == Target::List || (self.input == Target::List && target == Target::Search)
+        {
+            &self.nav.filter
         } else {
             &self.settings.other
         };
@@ -193,6 +197,9 @@ impl Shell {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                    if target != Target::List {
+                        s.nav.open = None;
+                    }
                     s.focus_input(target);
                     let field = &mut s.editor;
                     field.active = true;

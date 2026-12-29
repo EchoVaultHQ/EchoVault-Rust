@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P10 Apple unavailable, profile and settings tested after 029357b. See reference-update.md for details. Live Apple and full settings parity open.
+**Current step** — P10 initial Map, Stats and SideNav tested after fa08e2a. See reference-update.md for paths, evidence and open gaps.
 
-**Next action** — Implement new SideNav groups, Map and Stats and test at compact and wide sizes. Clear stale searches on navigation.
+**Next action** — Run the P10 artist country lookup and list workflows on generated records. Keep network lookup disabled by default. Do not contact live providers in tests.
 
 ## Repository boundaries
 

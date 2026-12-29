@@ -29,13 +29,46 @@ pub struct AudioFacts {
 
 pub struct Library(pub(crate) Connection);
 
+pub struct ListeningFacts {
+    pub id: i64,
+    pub folder: Option<i64>,
+    pub plays: i64,
+    pub year: Option<u16>,
+    pub genres: Vec<String>,
+}
+fn store_tags(tx: &Connection, id: i64, tags: &serde_json::Value) -> Result<()> {
+    let year = &tags["year"];
+    let year = year
+        .as_i64()
+        .or_else(|| year.as_str()?.get(..4)?.parse().ok())
+        .filter(|y| (1000..=9999).contains(y));
+    let raw = tags.get("genres").or_else(|| tags.get("genre"));
+    if year.is_none() && raw.is_none() {
+        return Ok(());
+    }
+    let mut genres = BTreeSet::new();
+    if let Some(raw) = raw {
+        for value in raw
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(std::slice::from_ref(raw))
+        {
+            if let Some(text) = value.as_str() {
+                genres.extend(text.split(';').map(str::trim).filter(|g| !g.is_empty()));
+            }
+        }
+    }
+    tx.prepare_cached("INSERT INTO track_tags(track,year,genres) VALUES(?,?,?) ON CONFLICT(track) DO UPDATE SET year=coalesce(excluded.year,year),genres=CASE WHEN ? THEN excluded.genres ELSE genres END")?.execute(params![id,year,serde_json::to_string(&genres)?,raw.is_some()])?;
+    Ok(())
+}
+
 impl Library {
     pub fn open(path: &Path) -> Result<Self> {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 5 {
+        if version > 6 {
             return Err("newer schema".into());
         }
         if version < 2 {
@@ -78,6 +111,11 @@ impl Library {
  INSERT INTO substrings(rowid,title,artist,album) VALUES(new.id,new.title,new.artist,new.album); END;
  CREATE INDEX title_order ON tracks(lower(title),id);
  PRAGMA user_version=5; COMMIT;")?;
+        }
+        if version < 6 {
+            let tx = db.transaction()?;
+            tx.execute_batch("CREATE TABLE track_tags(track INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,year INTEGER,genres TEXT NOT NULL) STRICT; PRAGMA user_version=6;")?;
+            tx.commit()?;
         }
         Ok(Self(db))
     }
@@ -128,6 +166,25 @@ impl Library {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn listening_facts(&self) -> Result<Vec<ListeningFacts>> {
+        let mut stmt=self.0.prepare("SELECT id,folder_id,coalesce(noOfPlays,0),year,genres FROM tracks LEFT JOIN track_tags ON track=id ORDER BY id")?;
+        let mut rows = stmt.query([])?;
+        let mut facts = Vec::new();
+        while let Some(r) = rows.next()? {
+            let genres = match r.get::<_, Option<String>>(4)? {
+                Some(v) => serde_json::from_str(&v)?,
+                None => vec![],
+            };
+            facts.push(ListeningFacts {
+                id: r.get(0)?,
+                folder: r.get(1)?,
+                plays: r.get(2)?,
+                year: r.get(3)?,
+                genres,
+            });
+        }
+        Ok(facts)
+    }
     pub fn record_play(&self, id: i64) -> Result<()> {
         self.0.execute("UPDATE tracks SET noOfPlays=coalesce(noOfPlays,0)+1,last_played_at=datetime('now') WHERE id=?",[id])?;
         Ok(())
@@ -205,6 +262,7 @@ impl Library {
                             params![size, stamp, path],
                         )?;
                     } else {
+                        store_tags(&tx, id, &e["tags"])?;
                         tx.execute("UPDATE tracks SET file_size=?,file_mtime=?,content_hash=coalesce(content_hash,?) WHERE id=?",params![size,stamp,hash,id])?;
                     }
                     continue;
@@ -220,6 +278,7 @@ impl Library {
                     .filter(|s| !s.is_empty())
                     .or_else(|| file.file_name()?.to_str());
                 tx.prepare_cached("INSERT INTO tracks(folder_id,file_path,content_hash,file_size,file_mtime,title,artist,album,duration,cover,bitDepth,sampleRate,bitrate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![folder,path,hash,size,stamp,title,tags["artist"].as_str(),tags["album"].as_str(),tags["duration"].as_f64(),tags["cover"].as_str(),tags["bit_depth"].as_i64(),tags["sample_rate"].as_i64(),tags["bitrate"].as_i64()])?;
+                store_tags(&tx, tx.last_insert_rowid(), tags)?;
             }
             tx.commit()?;
         }
@@ -354,4 +413,26 @@ pub fn matching_tracks(path: &Path, query: &str, limit: i64) -> Result<Vec<i64>>
     Ok(stmt
         .query_map(params![needle, limit.clamp(1, 100000)], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+#[test]
+fn upgrade_and_preserve_tag_history() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("generated.db");
+    let mut db = Library::open(&path)?;
+    let song = serde_json::json!({"event":"library_file","path":dir.path().join("sample.wav"),"tags":{"title":"夜"}});
+    db.ingest(dir.path(), std::slice::from_ref(&song), || false)?;
+    db.record_play(1)?;
+    db.0.execute_batch("DROP TABLE track_tags;PRAGMA user_version=5;")?;
+    drop(db);
+    let mut db = Library::open(&path)?;
+    assert_eq!(db.listening_facts()?[0].plays, 1);
+    let mut changed = song.clone();
+    changed["tags"] = serde_json::json!({"year":"2024-01-02","genre":"Jazz;Soul; Jazz"});
+    db.ingest(dir.path(), &[changed, song], || false)?;
+    let facts = db.listening_facts()?;
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].year, Some(2024));
+    assert_eq!(facts[0].genres, ["Jazz", "Soul"]);
+    Ok(())
 }

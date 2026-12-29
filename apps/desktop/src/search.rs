@@ -132,6 +132,12 @@ impl Shell {
         if self.editor.composing() {
             return;
         }
+        if self.input == Target::List && matches!(k.key.as_str(), "enter" | "escape") {
+            self.submit_list(k.key == "enter", w);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.input != Target::Search {
             match k.key.as_str() {
                 "enter" | "escape" => {

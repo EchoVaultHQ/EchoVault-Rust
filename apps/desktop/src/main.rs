@@ -4,8 +4,10 @@ mod controls;
 mod field;
 mod home;
 mod icons;
+mod insights;
 mod ipc;
 mod measure;
+mod navigation;
 mod platform;
 mod runtime;
 mod search;
@@ -25,6 +27,8 @@ enum Page {
     Songs,
     Library,
     Artists,
+    Map,
+    Stats,
     Artist(usize),
     Album(usize),
     Search,
@@ -42,6 +46,9 @@ enum Page {
 enum Intent {
     Go(Page),
     Tab(usize),
+    Drawer(navigation::Drawer),
+    CreateList,
+    TopTrack(usize),
     Back,
     Forward,
     Play(usize),
@@ -92,6 +99,8 @@ struct Shell {
     page: Page,
     back: Vec<Page>,
     forward: Vec<Page>,
+    nav: navigation::Nav,
+    insights: insights::Stats,
     settings: settings::Settings,
     input: Target,
     editor: field::Editor,
@@ -262,6 +271,7 @@ impl Shell {
         let was = self.page;
         if matches!(a, Go(_) | Tab(_) | Back | Forward | Mini) {
             self.finish_input();
+            self.nav.open = None;
         }
         if !matches!(a, SortMenu) {
             self.browse.menu = false;
@@ -288,6 +298,11 @@ impl Shell {
             Equalize(n, db) => self.equalize(Some((n, db))),
             ResetEq => self.equalize(None),
             Preset(n) => self.preset(n),
+            Drawer(d) => self.toggle_nav(d),
+            CreateList => self.create_playlist(),
+            TopTrack(i) => {
+                self.queue_from(self.insights.top.iter().map(|t| t.0).collect(), i, None)
+            }
             Tab(index) => {
                 self.act(Go(Page::Settings), w);
                 self.select_tab(index);
@@ -466,6 +481,17 @@ impl Shell {
             }
         }
         if was != self.page {
+            if self.page == Page::Stats {
+                self.insights = insights::Stats::read(&self.player);
+            }
+            if self.page == Page::Search && !self.editor.active {
+                self.editor.set(self.query.clone());
+                self.editor.blur();
+            }
+            if was == Page::Search && !self.editor.active {
+                self.editor.set(String::new());
+                self.editor.blur();
+            }
             self.browse.reset();
             self.enter_detail();
         }
@@ -559,6 +585,7 @@ impl Shell {
         {
             self.finish_input();
             self.editor.start(self.editor.text.clone());
+            self.nav.open = None;
             self.command_index = 0;
             self.command_scroll.scroll_to_item(0);
             cx.stop_propagation();
@@ -572,6 +599,7 @@ impl Shell {
         let a = match k.key.as_str() {
             "left" if k.modifiers.alt => Intent::Back,
             "right" if k.modifiers.alt => Intent::Forward,
+            "escape" if self.nav.open.is_some() => Intent::Drawer(self.nav.open.unwrap()),
             "escape" if self.browse.menu => Intent::SortMenu,
             "escape" if self.controls.open.is_some() => {
                 self.controls.open = None;
@@ -731,62 +759,6 @@ impl Shell {
                     .child(self.icon("settings", icons::SETTINGS, Intent::Go(Page::Settings), cx)),
             )
     }
-    fn rail(&self, cx: &mut Context<Self>) -> Div {
-        use Page::*;
-        let mut rail = self
-            .card()
-            .w(px(64.))
-            .rounded(px(32.))
-            .items_center()
-            .py_2()
-            .gap_1()
-            .flex_none();
-        for (id, page, label) in [
-            ("home", Home, icons::HOUSE),
-            ("songs", Songs, icons::MUSIC),
-            ("library", Library, icons::LIBRARY),
-            ("artists", Artists, icons::USER),
-            ("apple", Apple, icons::MUSIC_2),
-            ("enhance", Enhance, icons::SPARKLES),
-            ("media", Media, icons::FOLDER_COG),
-            ("liked", Liked, icons::HEART),
-        ] {
-            rail = rail.child(
-                self.icon(id, label, Intent::Go(page), cx)
-                    .size(px(44.))
-                    .text_size(px(20.))
-                    .when(self.page == page, |b| b.bg(self.color(3)))
-                    .when(page == Liked, |b| {
-                        b.mt_2()
-                            .rounded(px(10.))
-                            .bg(rgb(0xc34071))
-                            .text_color(rgb(0xffffff))
-                    }),
-            );
-        }
-        for p in self
-            .player
-            .db
-            .playlists()
-            .unwrap_or_default()
-            .into_iter()
-            .take(4)
-        {
-            rail = rail.child(
-                self.button(("playlist", p.id as usize), Intent::Go(Playlist(p.id)), cx)
-                    .size(px(40.))
-                    .rounded_md()
-                    .bg(self.color(2))
-                    .child(p.name.chars().take(2).collect::<String>()),
-            );
-        }
-        rail.child(div().flex_1()).child(self.icon(
-            "queue",
-            icons::LIST_MUSIC,
-            Intent::Panel(Panel::Queue),
-            cx,
-        ))
-    }
 }
 impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -802,7 +774,8 @@ impl Render for Shell {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, _, _, cx| {
-                    if s.editor.active {
+                    if s.editor.active || s.nav.open.is_some() {
+                        s.nav.open = None;
                         s.finish_input();
                         cx.notify();
                     }
@@ -843,7 +816,7 @@ impl Render for Shell {
             .min_h_0()
             .gap_2()
             .px_2()
-            .child(self.rail(cx).h_full());
+            .child(self.rail(f32::from(w.viewport_size().height), cx).h_full());
         let panel_width = self.layout.tracks(width as u32).panel_column;
         middle = middle.child(
             self.card()
@@ -957,6 +930,7 @@ impl Render for Shell {
         }
         middle = middle
             .children(self.toast(cx))
+            .children(self.nav_panel(cx))
             .children(self.control_popup(cx))
             .children(self.command_popup(width, cx));
         root.when_some(self.player.error.clone(), |root, error| {
@@ -1122,6 +1096,8 @@ fn main() -> echovault_storage::Result<()> {
                     let likes = player.liked();
                     Shell {
                         controls: Default::default(),
+                        nav: Default::default(),
+                        insights: Default::default(),
                         settings: settings::Settings::load(&player),
                         input: Target::Search,
                         home_data: home::HomeData::load(&player),

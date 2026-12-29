@@ -175,7 +175,7 @@ impl Runtime {
             songs
         };
         if fixture {
-            let rows=songs.iter().map(|s|serde_json::json!({"event":"library_file","path":dir.join(format!("{}.wav",s.id)),"tags":{"title":s.title,"artist":s.artist,"album":s.album}})).collect::<Vec<_>>();
+            let rows=songs.iter().map(|s|serde_json::json!({"event":"library_file","path":dir.join(format!("{}.wav",s.id)),"tags":{"title":s.title,"artist":s.artist,"album":s.album,"year":1995+2*s.id,"genres":[(["Ambient","Folk","Jazz","Electronic"][(s.id%4)as usize])]}})).collect::<Vec<_>>();
             db.ingest(dir, &rows, || false)?;
         }
         let mut images = std::collections::HashMap::new();
