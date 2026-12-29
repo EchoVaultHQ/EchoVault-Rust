@@ -2,7 +2,18 @@
 
 Windows x64 development build only. Retain 2.x. Do not publish, migrate a live profile, replace the installed player or change updater channels. The numbered assessment reached P16 with open work. The product has not met the 3.0 requirements.
 
-## Provenance and checks
+## Windows x64 test package · 2026-12-29
+
+Source `324b0c5` on main. The user requested a production build for testing. The optimized Cargo release is packaged locally and unsigned. No installer, update publication or live migration. Distribution clearance and Apple playback remain open. Earlier package paths below are historical. All commands use the README's pinned Windows SDK and toolchain overrides.
+
+- Local folder `target/EchoVault-3-windows-x64-69a8d398b08b`. Run echovault.exe with the engine subfolder beside it. The executable SHA-256 is `69a8d398b08b5cba89489eddcc5048f99188681ec45f376d9d2a4597789358f1`.
+- Portable test archive `target/EchoVault-3-windows-x64-69a8d398b08b.zip`. SHA-256 `198a2be7db3267222b93a5027ff818b6d15cd348b328fa241fee3f17c0d7aa08`. The archive contains the app, pinned engine, notices, dependency inventory and SHA256SUMS. All four payload hashes matched. Keep the binaries, logs and screenshot under ignored target, outside Git.
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --frozen -- -D warnings`, `cargo build --frozen --release -p echovault-desktop --features desktop` and `cargo test --workspace --all-features --frozen` passed. 89 tests passed, 7 opted out by default. See target/parity-native-ready.log.
+- All 7 opt-in cases passed separately. `cargo test --frozen -p echovault-apple-music public_chart_smoke -- --ignored --nocapture` verified 25 entries and one sampled JPEG for each US, IN and JP songs and albums feed. No account or music accessed. `cargo test --frozen -p echovault-engine --test native -- --ignored --test-threads=1` passed 5, including a simulated Apple handover. `cargo test --frozen -p echovault-desktop --all-features generated_folder_during_playback -- --ignored --test-threads=1` passed 1. These use generated silence. See target/parity-native-{feeds,extra}.log.
+- `cargo run --frozen -p echovault-engine --example package` verified the engine and ran the packaged offline engine, migration, storage and rollback check. `echovault.exe --fixture --verify` passed GPUI navigation, controls, search, profiles, panels, stats, map, language and scale 1.5 at the packaged path. Logs target/parity-native-{package,release-gui}.log.
+- Launched `echovault.exe --apple-inspect` from the package. 25 entries and 25 covers rendered in GPUI. Verified Save, Add to queue and Saved in EchoVault on a disposable profile. The matching title and Apple Music label appeared in the queue without starting audio. Local evidence target/inspection-native.log and target/EchoVault-native-69a8d398b08b.jpg. See [current P05 blockers](P05-apple.md). No signed-in or protected content test. The test preview was left open for inspection.
+
+## Historical provenance and checks
 
 - Application source `cb952ba`, local main. The subsequent desktop dependency feature cleanup produced the same release SHA-256. Rust and Cargo 1.101.0, MSVC x64, GPUI 0.3.0, rusqlite 0.44.0 with bundled SQLite. [2.x reference and capability inventory](P00-parity.md) at `cbc6a4c9d99c707e72f3c81298f46ade6ca03635`. No shared history or original checkout writes.
 - Unsigned package under `target/EchoVault-3-windows-x64-900a54ab97a9`. Application 18,762,240 bytes. SHA-256 `900a54ab97a995ab2f15c47f4ec6211e31730362cabcf5644a604ace2c6b0008`. EchoVaultHQ engine 0.1.0-beta.2, 4,427,264 bytes. [Pinned platform verification](P04-engine.md). Missing, incompatible and modified binaries block local playback. Package metadata includes SHA256SUMS, NOTICE.txt and DEPENDENCIES.txt. No model assets shipped. License declarations are an inventory. Runtime distribution rights, complete notices and signing remain open.

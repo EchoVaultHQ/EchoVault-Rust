@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P10 globe tested after 5e290ec. See reference-update.md for assets, verification and outstanding motion and accessibility work.
+**Current step** — P05 partial, P14 Windows test package ready, P16 release blocked. Source 324b0c5. [Native Apple scope](evidence/P05-apple.md) and [build, hashes and 96 passed tests](evidence/P16-readiness.md). The latest preview runs from target/EchoVault-3-windows-x64-69a8d398b08b with --apple-inspect. Website playback and external Chrome removed.
 
-**Next action** — Match the tabbed right panel, now playing and mini controls. Exercise rotated queue order and per-occurrence removal, expanded mini queue and lyrics.
+**Next action** — Stop after the requested Rust main push. On a new request reconcile main with origin and read the current P05 gate. Supported MusicKit account authorization and a permitted Rust-compatible renderer are still missing. Do not infer playback from Widevine capability. No real account tests or renewed InkCitrus work without authorization.
 
 ## Repository boundaries
 
@@ -14,7 +14,7 @@
 | Read-only reference | Sibling `../EchoVault`, version 2.10.12-beta at `a2beea9a243f8e840fed724469a6681c7b827156` (local main fast-forwarded by user request, original working tree preserved). [Delta](evidence/reference-update.md) |
 | Planning provenance | Adapted from EchoVault planning commit `179fd14`. The old branch and its checkpoint have no authority over this checkout. |
 
-- Never push to the original repository. No further Rust pushes unless requested. GitHub Rust main last synced at 835d48d. Keep installs within user-approved scope. No automatic downloads or toolchain upgrades.
+- Never push to the original repository. The user authorized one push of this native Apple checkpoint to EchoVaultHQ/EchoVault-rust main, previously at 835d48d. Check git status -sb and git log -2 on resume. No further pushes unless requested. Keep installs within user-approved scope. No automatic downloads or toolchain upgrades.
 - Codex owns all work and verification. Follow [PLAN.md](PLAN.md) in order. [ARCHITECTURE.md](ARCHITECTURE.md) describes the target. Keep Apple Music and local playback together.
 - Windows Git fallback is `C:\Program Files\Git\cmd\git.exe`. An empty remote can show a missing upstream until publication. No push or upstream repair is needed.
 - Before this handoff the earlier session probed tools and ran a temporary, reduced npm install with scripts disabled under `%TEMP%\echovault-p00-cbc6a4c`. It ended with 215 packages added outside both checkouts. The exported manifest was modified there. Do not treat that copy as the reference or its dependencies as a tested baseline. No Vitest or application tests ran.
@@ -28,7 +28,7 @@
 | P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Windows image release requests verified. Linux and matched UI/performance still open. |
 | P03 | Verified for simulations | [Playback contract](evidence/P03-playback.md). Windows suite 19/19 plus native GPUI simulation. |
 | P04 | Windows verified | [Engine evidence](evidence/P04-engine.md). 28 workspace and 3 native tests passed. Linux untested. |
-| P05 | Blocked | [Five offline tests](evidence/P05-apple.md). Real auth, catalog and native renderer unavailable on Windows and Linux. |
+| P05 | Blocked | [Native charts, Saved, search and queue](evidence/P05-apple.md). WebView2 limited to sign-in. Account sync, subscription playback, ALAC and Linux blocked. |
 | P06 | Core verified | 15 core tests, shared full/mini snapshot API, simulated GPUI consumer, paused recovery and scrobble guard. Final UI and live reporting untested. |
 | P07 | Partial | [Audio evidence](evidence/P07-audio.md). Windows engine transition passed. Hardware and native Apple gates open. |
 | P08 | Windows fixtures passed | Six tests, including WAL, child exit, rollback, disk preflight and export-preferences stdin. Memory backup scales with DB size. Pending jobs excluded. Disposable browser JSON and SQLite reopen tested, full 2.x app launch untested. |
@@ -37,9 +37,9 @@
 | P11 | Partial | 60 workspace tests, 5 native excluded. Picker smoke, SQLite profile and membership, simulated reconciliation, cache and LRC, consent and dedup tested. Normal launches use an isolated persistent 3.x profile since P15. Fixtures stay disposable. Limited to first 128 art and lyric candidates. Live Last.fm, Apple edits, full settings, tour persistence and artwork lifecycle open. |
 | P12 | Partial | Real null output silent loudness, measured group fixture, two inference contract tests and Clippy passed. Pinned metadata only, no model startup download. Fake output checks, no real inference, download UI, or full scheduling integration. |
 | P13 | Partial | Foreground Windows scale 1.5, tray and media attached. CLI playing → paused → playing. No leftover child. OS buttons, hotplug/sleep, hidden startup, update checks, Linux MPRIS and tray remain open. |
-| P14 | Local Windows candidate | Initial build cc791aa3a418 superseded by target/EchoVault-3-windows-x64-900a54ab97a9. Offline, GUI, truncated-engine rejection and disposable rollback passed. Clean install, actual updater, license clearance, Linux and CI unverified. |
+| P14 | Local Windows candidate | Latest optimized package target/EchoVault-3-windows-x64-69a8d398b08b supersedes 900a54ab97a9. Offline, GUI, truncated-engine rejection and disposable rollback passed. Clean install, actual updater, license clearance, Linux and CI unverified. |
 | P15 | Partial | [Measurement and recovery](evidence/P15-regression.md). 69 offline and six native tests passed. 630s generated run, idle CPU 2.17% main process, no release soak. Profile persistence and substring search now wired. |
-| P16 | Release blocked | [Decision and 18 handler groups](evidence/P16-readiness.md). apps/desktop/Cargo.toml gates desktop dependencies. Formatting and frozen check/test/Clippy and all-feature checks passed, 69 offline tests, 6 native passed separately. Four package checksums verified. Logs target/p16-{checks,features}.log. |
+| P16 | Release blocked | [Decision and 18 handler groups](evidence/P16-readiness.md). apps/desktop/Cargo.toml gates desktop dependencies. Formatting, strict Clippy, 89 default and 7 opt-in tests passed. Four checksums and packaged GPUI smoke checks passed. Logs target/parity-native-*.log. |
 
 **Open release requirement** — Full native Apple Music lossless subscription playback on Windows x64 and Linux x64 without WSL or the official app is unverified. Catalog access, synthetic tests and AAC playback cannot close this gate. Track each platform separately.
 

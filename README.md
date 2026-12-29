@@ -2,6 +2,12 @@
 
 This is the independent repository for the Rust + GPUI rewrite of EchoVault. The [product contract](rewrite/ARCHITECTURE.md#1-product-contract) requires one-to-one replication of the original UI and UX. The Windows development app can play local files through the pinned engine. Normal launches use a separate EchoVault-3 application data directory. Local playlists, likes, theme, language and the paused session can survive exit. Fixture runs use a disposable database. Apple playback and complete visual parity remain open. Keep 2.x installed.
 
+## Apple Music in the Windows test build
+
+Choose Apple Music in the sidebar, then Browse public charts. Songs can be saved on this device, found in library search and added to the shared queue. Saved in EchoVault is local to the current profile. Album charts currently show metadata only. Use `--apple-inspect` for a disposable library with public charts. It does not import your normal profile or retain saves on exit.
+
+WebView2 is limited to the Apple sign-in surface on Windows. Website login cannot currently authorize EchoVault. No Apple account is needed to try the chart, save and queue features. Personal library sync and protected playback remain blocked. The player will report unavailable for an Apple selection. See the [current integration evidence](rewrite/evidence/P05-apple.md) and [build notes](rewrite/evidence/P16-readiness.md).
+
 ## Offline development
 
 Use an installed Rust 1.101.0 toolchain and the cached dependencies. Check installed toolchains first because rustup may auto-install a missing version even with Cargo offline. On this Windows host the verified installed toolchain is named stable. Use the process-local override below only while it matches the pin. On this Windows host set the [local SDK environment](rewrite/evidence/P03-playback.md#sdk-recovery-on-633e443) first.
