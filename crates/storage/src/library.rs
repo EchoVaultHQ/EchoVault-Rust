@@ -29,6 +29,12 @@ pub struct AudioFacts {
 
 pub struct Library(pub(crate) Connection);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistLocation {
+    pub country: Option<String>,
+    pub genres: Vec<String>,
+    pub manual: bool,
+}
 pub struct ListeningFacts {
     pub id: i64,
     pub folder: Option<i64>,
@@ -68,7 +74,7 @@ impl Library {
         db.busy_timeout(Duration::from_secs(2))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 6 {
+        if version > 7 {
             return Err("newer schema".into());
         }
         if version < 2 {
@@ -115,6 +121,11 @@ impl Library {
         if version < 6 {
             let tx = db.transaction()?;
             tx.execute_batch("CREATE TABLE track_tags(track INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,year INTEGER,genres TEXT NOT NULL) STRICT; PRAGMA user_version=6;")?;
+            tx.commit()?;
+        }
+        if version < 7 {
+            let tx = db.transaction()?;
+            tx.execute_batch("CREATE TABLE artist_locations(name TEXT PRIMARY KEY,country TEXT,genres TEXT NOT NULL,manual INTEGER NOT NULL CHECK(manual IN (0,1))) STRICT; PRAGMA user_version=7;")?;
             tx.commit()?;
         }
         Ok(Self(db))
@@ -166,6 +177,39 @@ impl Library {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn artist_locations(&self) -> Result<std::collections::BTreeMap<String, ArtistLocation>> {
+        let mut q = self
+            .0
+            .prepare("SELECT name,country,genres,manual FROM artist_locations")?;
+        let mut rows = q.query([])?;
+        let mut out = std::collections::BTreeMap::new();
+        while let Some(r) = rows.next()? {
+            out.insert(
+                r.get(0)?,
+                ArtistLocation {
+                    country: r.get(1)?,
+                    genres: serde_json::from_str(&r.get::<_, String>(2)?)?,
+                    manual: r.get(3)?,
+                },
+            );
+        }
+        Ok(out)
+    }
+    pub fn save_artist_location(&self, name: &str, data: &ArtistLocation) -> Result<()> {
+        if name.trim().is_empty()
+            || data
+                .country
+                .as_ref()
+                .is_some_and(|s| s.len() != 2 || !s.bytes().all(|b| b.is_ascii_uppercase()))
+        {
+            return Err("invalid artist location".into());
+        }
+        if !data.manual && self.preference("artistLookup", None)?.as_deref() != Some("1") {
+            return Err("artist lookup disabled".into());
+        }
+        self.0.prepare_cached("INSERT INTO artist_locations VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET country=excluded.country,genres=CASE WHEN excluded.manual THEN artist_locations.genres ELSE excluded.genres END,manual=excluded.manual WHERE excluded.manual OR NOT artist_locations.manual")?.execute(params![name.trim().to_lowercase(),data.country,serde_json::to_string(&data.genres)?,data.manual])?;
+        Ok(())
+    }
     pub fn listening_facts(&self) -> Result<Vec<ListeningFacts>> {
         let mut stmt=self.0.prepare("SELECT id,folder_id,coalesce(noOfPlays,0),year,genres FROM tracks LEFT JOIN track_tags ON track=id ORDER BY id")?;
         let mut rows = stmt.query([])?;
@@ -348,6 +392,7 @@ impl Library {
                 | "libraryAlbumSort"
                 | "artistsSort"
                 | "settingsTab"
+                | "artistLookup"
         ) {
             return Err("unsupported setting".into());
         }
@@ -367,7 +412,10 @@ impl Library {
                     )
                     | ("artistsSort", "name" | "tracks" | "recent")
                     | ("theme", "paper" | "obsidian" | "album")
-                    | ("motion" | "onboarding-completed:v1", "1" | "0")
+                    | (
+                        "motion" | "onboarding-completed:v1" | "artistLookup",
+                        "1" | "0"
+                    )
             ) {
                 return Err("invalid setting".into());
             }
@@ -423,7 +471,7 @@ fn upgrade_and_preserve_tag_history() -> Result<()> {
     let song = serde_json::json!({"event":"library_file","path":dir.path().join("sample.wav"),"tags":{"title":"夜"}});
     db.ingest(dir.path(), std::slice::from_ref(&song), || false)?;
     db.record_play(1)?;
-    db.0.execute_batch("DROP TABLE track_tags;PRAGMA user_version=5;")?;
+    db.0.execute_batch("DROP TABLE artist_locations;DROP TABLE track_tags;PRAGMA user_version=5;")?;
     drop(db);
     let mut db = Library::open(&path)?;
     assert_eq!(db.listening_facts()?[0].plays, 1);
@@ -434,5 +482,35 @@ fn upgrade_and_preserve_tag_history() -> Result<()> {
     assert_eq!(facts.len(), 1);
     assert_eq!(facts[0].year, Some(2024));
     assert_eq!(facts[0].genres, ["Jazz", "Soul"]);
+    Ok(())
+}
+
+#[test]
+fn no_background_writes_after_opt_out_or_manual_fix() -> Result<()> {
+    let db = Library::open(Path::new(":memory:"))?;
+    let mut record = ArtistLocation {
+        country: Some("JP".into()),
+        genres: vec!["Folk".into()],
+        manual: false,
+    };
+    assert!(db.save_artist_location("A", &record).is_err());
+    db.preference("artistLookup", Some("1"))?;
+    db.save_artist_location("A", &record)?;
+    db.save_artist_location(
+        "a",
+        &ArtistLocation {
+            manual: true,
+            country: Some("IN".into()),
+            genres: vec![],
+        },
+    )?;
+    db.save_artist_location("A", &record)?;
+    let cache = db.artist_locations()?;
+    assert_eq!(cache["a"].country.as_deref(), Some("IN"));
+    assert_eq!(cache["a"].genres, ["Folk"]);
+    db.preference("artistLookup", Some("0"))?;
+    record.country = None;
+    assert!(db.save_artist_location("B", &record).is_err());
+    assert_eq!(db.artist_locations()?.len(), 1);
     Ok(())
 }

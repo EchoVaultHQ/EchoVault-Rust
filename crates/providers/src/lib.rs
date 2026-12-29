@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod countries;
 use echovault_domain::*;
 use std::time::Duration;
 

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod browse;
 mod controls;
+mod countries;
 mod field;
 mod home;
 mod icons;
@@ -28,6 +29,8 @@ enum Page {
     Library,
     Artists,
     Map,
+    Country([u8; 2]),
+    Genre(usize),
     Stats,
     Artist(usize),
     Album(usize),
@@ -99,6 +102,7 @@ struct Shell {
     page: Page,
     back: Vec<Page>,
     forward: Vec<Page>,
+    countries: countries::Countries,
     nav: navigation::Nav,
     insights: insights::Stats,
     settings: settings::Settings,
@@ -482,7 +486,7 @@ impl Shell {
         }
         if was != self.page {
             if self.page == Page::Stats {
-                self.insights = insights::Stats::read(&self.player);
+                self.insights = insights::Stats::read(&self.player, &self.countries);
             }
             if self.page == Page::Search && !self.editor.active {
                 self.editor.set(self.query.clone());
@@ -1043,7 +1047,10 @@ fn main() -> echovault_storage::Result<()> {
                                 .timer(Duration::from_millis(interval))
                                 .await;
                             let _ = handle.update(cx, |_, w, cx| {
-                                this.update(cx, |shell, _| {
+                                this.update(cx, |shell, cx| {
+                                    if shell.countries.pending {
+                                        shell.start_lookup(cx);
+                                    }
                                     platform.poll(shell, w);
                                     if let Some(test) = &mut soak {
                                         test.tick(shell, w);
@@ -1096,6 +1103,7 @@ fn main() -> echovault_storage::Result<()> {
                     let likes = player.liked();
                     Shell {
                         controls: Default::default(),
+                        countries: countries::Countries::load(&player),
                         nav: Default::default(),
                         insights: Default::default(),
                         settings: settings::Settings::load(&player),

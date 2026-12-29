@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P10 initial Map, Stats and SideNav tested after fa08e2a. See reference-update.md for paths, evidence and open gaps.
+**Current step** — P10 country lookup, cached results and drill-down tested after 4c09192. See reference-update.md for commands, paths and remaining gaps.
 
-**Next action** — Run the P10 artist country lookup and list workflows on generated records. Keep network lookup disabled by default. Do not contact live providers in tests.
+**Next action** — Match the map controls, region fills and globe modes using the original public domain assets. Inspect synthetic captures.
 
 ## Repository boundaries
 

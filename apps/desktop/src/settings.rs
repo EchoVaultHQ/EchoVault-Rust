@@ -397,6 +397,11 @@ impl Shell {
                 ))),
             )
             .child(
+                self.setting_card(self.tr("Artist countries", "アーティストの国"), "")
+                    .child(self.consent_text())
+                    .child(row().child(self.lookup_switch(cx, false))),
+            )
+            .child(
                 self.setting_card(
                     self.tr("Welcome tour", "ウェルカムツアー"),
                     self.tr(

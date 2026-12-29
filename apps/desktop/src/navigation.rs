@@ -302,7 +302,7 @@ pub fn verify(stage: u8, frame: u8, window: &mut Window, cx: &mut Context<Shell>
             2=>{capture(w,"sources");w.resize(size(px(790.),px(630.)));s.act(Intent::Drawer(Drawer::Lists),w);}
             3=>{capture(w,"playlist-panel");s.act(Intent::CreateList,w);s.replace_text_in_range(None,"  夜景  ",w,cx);s.submit_list(true,w);}
             4=>{assert!(matches!(s.page,Page::Playlist(_)));s.act(Intent::Drawer(Drawer::Lists),w);s.focus_input(Target::List);s.replace_text_in_range(None,"夜",w,cx);assert_eq!(s.matches_list().len(),1);s.submit_list(true,w);}
-            5=>{assert_eq!(s.player.db.playlists().unwrap()[0].name,"夜景");println!("PASS Stats, Map, compact navigation, source links, playlist creation and filtering");w.remove_window();return;}
+            5=>{assert_eq!(s.player.db.playlists().unwrap()[0].name,"夜景");println!("PASS Stats, Map, compact navigation, source links, playlist creation and filtering");cx.notify();countries::verify(0,0,w,cx);return;}
             _=>unreachable!()
         }
         cx.notify();verify(stage+1,0,w,cx);

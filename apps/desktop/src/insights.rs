@@ -7,13 +7,13 @@ pub struct Stats {
     pub top: Vec<(usize, i64)>,
     seconds: u64,
     longest: Option<usize>,
-    genres: Vec<(String, Vec<usize>)>,
+    pub genres: Vec<(String, Vec<usize>)>,
     formats: Vec<(String, usize)>,
     dated: Vec<(u16, usize)>,
     failed: bool,
 }
 impl Stats {
-    pub fn read(player: &Runtime) -> Self {
+    pub fn read(player: &Runtime, countries: &countries::Countries) -> Self {
         let Ok(rows) = player.db.listening_facts() else {
             return Self {
                 failed: true,
@@ -45,7 +45,12 @@ impl Stats {
                     *entry = fact.year.map(|y| (y, i));
                 }
             }
-            for g in fact.genres {
+            let styles = if fact.genres.is_empty() {
+                countries.genres(&s.artist)
+            } else {
+                fact.genres
+            };
+            for g in styles {
                 genres.entry(g).or_default().push(i);
             }
             let ext = s.audio.extension.to_ascii_uppercase();
@@ -197,8 +202,8 @@ impl Shell {
                     .bg(self.color(2))
                     .text_size(px((14. + (ids.len() as f32).sqrt() * 3.).min(36.)))
                     .child(g.clone())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.queue_from(s.insights.genres[n].1.clone(), 0, None);
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.act(Intent::Go(Page::Genre(n)), w);
                         cx.notify();
                     })),
             );
@@ -286,13 +291,6 @@ impl Shell {
                     })),
             );
         }
-        col().relative().size_full().items_center().justify_center().overflow_hidden()
-            .child(svg().data(include_bytes!("../assets/land.svg")).w(px(side)).h(px(side*0.444)).flex_none().text_color(self.color(3)))
-            .child(div().absolute().inset_0().flex().items_center().justify_center().child(self.card().items_center().w(px(400.)).max_w_full().gap_3().p_6().shadow_lg().text_center()
-                .child(self.heading(self.tr("Welcome to map view!","マップビューへようこそ"),26.))
-                .child(self.tr("To use the map, your artists need a country. Look up your whole library to add them.","地図を使うには、アーティストの国情報が必要です。ライブラリ全体を検索して追加します。"))
-                .child(self.button("countries",Intent::Tab(0),cx).px_4().py_2().bg(self.color(4)).text_color(self.color(0)).child(self.tr("Artist countries","アーティストの国")))
-                .child(div().text_size(px(12.)).text_color(self.color(5)).child(self.tr("Artist lookup is unavailable in this build. No names are sent to Wikidata or MusicBrainz.","このバージョンではアーティスト名を Wikidata や MusicBrainz に送信しません。")))))
-            .child(zoom)
+        self.country_map(side, cx).child(zoom)
     }
 }

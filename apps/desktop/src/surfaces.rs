@@ -2,6 +2,17 @@ use super::*;
 
 impl Shell {
     pub(super) fn filtered(&self) -> Vec<usize> {
+        if let Page::Genre(n) = self.page {
+            return self
+                .insights
+                .genres
+                .get(n)
+                .map(|t| t.1.clone())
+                .unwrap_or_default();
+        }
+        if let Page::Country(c) = self.page {
+            return self.countries.groups.get(&c).cloned().unwrap_or_default();
+        }
         if let Page::Playlist(id) = self.page {
             return self
                 .player
@@ -91,6 +102,13 @@ impl Shell {
         use Page::*;
         let songs = &self.player.songs;
         let title = match self.page {
+            Country(c) => String::from_utf8_lossy(&c).to_string(),
+            Genre(n) => self
+                .insights
+                .genres
+                .get(n)
+                .map(|t| t.0.clone())
+                .unwrap_or_default(),
             Playlist(id) => self
                 .player
                 .db
@@ -110,12 +128,32 @@ impl Shell {
         };
         let ids = self.filtered();
         let count = ids.len();
-        let body = col().p_6().size_full().gap_4().child(
+        let mut body = col().p_6().size_full().gap_4().child(
             row()
                 .gap_3()
                 .child(self.heading(title, 46.))
                 .child(self.note(count.to_string())),
         );
+        if matches!(self.page, Country(_) | Genre(_)) && !ids.is_empty() {
+            body = body.child(
+                row()
+                    .gap_2()
+                    .child(
+                        self.button("return-insights", Intent::Back, cx)
+                            .px_3()
+                            .py_2()
+                            .child(self.tr("Back", "戻る")),
+                    )
+                    .child(
+                        self.button("play-all", Intent::PlayRow(0), cx)
+                            .px_4()
+                            .py_2()
+                            .bg(self.color(4))
+                            .text_color(self.color(0))
+                            .child(self.tr("Play all", "すべて再生")),
+                    ),
+            );
+        }
         if self.page == Search && self.searching {
             return body.child(self.note(self.tr("Searching…", "検索中…")));
         }
@@ -189,6 +227,7 @@ impl Shell {
                                 Ok(songs) => {
                                     s.player.songs = songs;
                                     s.browse = browse::Browse::load(&s.player);
+                                    s.countries = countries::Countries::load(&s.player);
                                     s.player.error = None;
                                     s.menu = None;
                                     s.back.clear();
@@ -221,7 +260,7 @@ impl Shell {
             Library | Artists => return self.grid_page(width, cx),
             Artist(_) | Album(_) => return self.detail_page(width, cx),
             Search if !self.expanded => return self.search_page(width, cx),
-            Songs | Search | Liked | Playlist(_) => {
+            Country(_) | Genre(_) | Songs | Search | Liked | Playlist(_) => {
                 return self.collection(width, cx);
             }
             Apple => self.apple_unavailable(),
