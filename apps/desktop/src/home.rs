@@ -530,7 +530,6 @@ impl Shell {
         let count = self.player.songs.len();
         let size = ((width + 88.) * 0.034).clamp(32., 48.);
         let mut heading = col()
-            .px_3()
             .pt_3()
             .gap_1()
             .child(self.heading(greeting, size).line_height(px(size * 1.05)));
@@ -555,7 +554,6 @@ impl Shell {
             page = page.child(
                 row()
                     .justify_between()
-                    .mx_3()
                     .child(self.note(self.tr(
                         "Couldn't load part of your library.",
                         "ライブラリの一部を読み込めませんでした。",
@@ -591,7 +589,7 @@ impl Shell {
                     ),
             );
         }
-        let mut facts = row().items_start().mx_3().flex_wrap().gap_y_3();
+        let mut facts = row().items_start().flex_wrap().gap_y_3();
         let sub = if self.ja {
             format!("{} 曲中 {} 曲", data.known, data.lossless)
         } else {
@@ -695,7 +693,6 @@ impl Shell {
             }
             page = page.child(
                 row()
-                    .mx_3()
                     .gap_6()
                     .p_4()
                     .bg(self.color(2))
@@ -714,9 +711,9 @@ impl Shell {
                     ),
             );
         }
-        let mut body = col().gap_8();
+        let mut body = col().mx(px(-12.)).gap_8();
         for id in 0..4 {
-            if let Some(shelf) = self.shelf(id, width - 50., cx) {
+            if let Some(shelf) = self.shelf(id, width - 26., cx) {
                 body = body.child(shelf);
             }
         }

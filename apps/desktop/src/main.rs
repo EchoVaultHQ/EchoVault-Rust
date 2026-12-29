@@ -1199,11 +1199,130 @@ fn verify_shelf(stage: u8, frame: u32, window: &mut Window, cx: &mut Context<She
             (7,Some(0),Phase::Playing) if snap.position.elapsed.as_secs()>=5 && snap.queue.repeat()==echovault_core::Repeat::Off && snap.local_output.eq_db==[0;10]=>{
                 println!("PASS mute shuffle repeat equalizer preset reset seek");
                 println!("PASS Home Library Artists Album Search Apple Settings EN JA panels mini shelf reuse undo pause resume scale={}",w.scale_factor());
-                w.remove_window();return;
+                s.act(Intent::Toggle,w);
+                s.layout.panel=None;
+                s.act(Intent::Go(Page::Library),w);
+                w.resize(size(px(790.),px(630.)));
+                verify_pointer(0,0,w,cx);cx.notify();return;
             }
             _=>{}
         }
         verify_shelf(next,frame+1,w,cx);
         cx.notify();
+    });
+}
+
+// Exercise GPUI hit testing and bubbling without moving the desktop cursor.
+fn verify_pointer(stage: u8, frame: u32, window: &mut Window, cx: &mut Context<Shell>) {
+    cx.on_next_frame(window, move |s, w, cx| {
+        let snap = s.player.view.latest();
+        let width = f32::from(w.viewport_size().width);
+        let seek = s.controls.seek_bounds.get();
+        let volume = s.controls.volume_bounds.get();
+        assert!(
+            frame < 280,
+            "pointer stage {stage}, width {width}, {:?}, {:?}, volume {}",
+            snap.phase,
+            snap.position.elapsed,
+            snap.volume
+        );
+        let mut next = stage;
+        match stage {
+            0 if snap.phase == Phase::Paused
+                && width <= 820.
+                && seek.size.width < px(720.)
+                && frame > 4 =>
+            {
+                probe_drag(w, cx, seek, 0.25);
+                next += 1;
+            }
+            1 if snap.phase == Phase::Paused
+                && snap.position.elapsed.as_millis().abs_diff(3000) < 40 =>
+            {
+                s.act(Intent::Popup(controls::Popup::Volume), w);
+                next += 1;
+            }
+            2 if volume.size.height > px(110.) && frame > 3 => {
+                capture(w, "compact");
+                probe_drag(w, cx, volume, 0.36);
+                next += 1;
+            }
+            3 if snap.volume == 3600 => {
+                s.controls.open = None;
+                w.resize(size(px(1280.), px(740.)));
+                next += 1;
+            }
+            4 if width >= 1256. && volume.size.width > px(58.) && frame > 4 => {
+                capture(w, "wide");
+                probe_drag(w, cx, volume, 0.72);
+                next += 1;
+            }
+            5 if snap.volume == 7200 => {
+                assert_eq!(snap.phase, Phase::Paused);
+                assert_eq!(s.player.current(), Some(0));
+                println!("PASS GPUI drag seek 25% paused, volume 36% compact and 72% wide");
+                w.remove_window();
+                return;
+            }
+            _ => {}
+        }
+        cx.notify();
+        verify_pointer(next, if next == stage { frame + 1 } else { 0 }, w, cx);
+    });
+}
+fn capture(_w: &mut Window, _name: &str) {
+    #[cfg(feature = "snapshots")]
+    {
+        let image = _w.render_to_image().expect("scene");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+        image::imageops::thumbnail(&image, 900, 900 * image.height() / image.width())
+            .save(dir.join(format!("p10-{_name}.png")))
+            .unwrap();
+    }
+}
+fn probe_drag(w: &Window, cx: &mut App, b: Bounds<Pixels>, fraction: f32) {
+    w.defer(cx, move |w, cx| {
+        let start = b.center();
+        let end = if b.size.width > b.size.height {
+            point(b.origin.x + b.size.width * fraction, start.y)
+        } else {
+            point(start.x, b.origin.y + b.size.height * (1. - fraction))
+        };
+        let button = MouseButton::Left;
+        w.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: start,
+                pressed_button: None,
+                modifiers: Default::default(),
+            }),
+            cx,
+        );
+        w.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                button,
+                position: start,
+                click_count: 1,
+                modifiers: Default::default(),
+                first_mouse: false,
+            }),
+            cx,
+        );
+        w.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: end,
+                pressed_button: Some(button),
+                modifiers: Default::default(),
+            }),
+            cx,
+        );
+        w.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                button,
+                position: end,
+                click_count: 1,
+                modifiers: Default::default(),
+            }),
+            cx,
+        );
     });
 }

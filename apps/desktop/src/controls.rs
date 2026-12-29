@@ -17,6 +17,8 @@ pub struct Controls {
     pub open: Option<Popup>,
     before_mute: u16,
     drag: Option<Drag>,
+    pub seek_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    pub volume_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
@@ -150,7 +152,11 @@ impl Shell {
         value: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
+        let bounds = match target {
+            Target::Seek(..) => self.controls.seek_bounds.clone(),
+            Target::Volume(_) => self.controls.volume_bounds.clone(),
+            Target::Band(_) => Default::default(),
+        };
         let region = bounds.clone();
         let hit = canvas(move |area, _, _| region.set(area), |_, _, _, _| {})
             .absolute()

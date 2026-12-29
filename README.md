@@ -44,4 +44,4 @@ After the initial session, “continue the rewrite” resumes from the [current 
 | [Execution plan](rewrite/PLAN.md) | P00 through P16, checks and completion criteria |
 | [Architecture](rewrite/ARCHITECTURE.md) | 2.x behavior, target modules, data migration and playback requirements |
 
-The [Electron reference](https://github.com/EchoVaultHQ/EchoVault/tree/cbc6a4c9d99c707e72f3c81298f46ade6ca03635) stays in its own repository. Local playback and Apple Music share one roadmap. Native Apple Music lossless remains an open feasibility question on Windows and Linux.
+The [Electron reference](https://github.com/EchoVaultHQ/EchoVault/tree/a2beea9a243f8e840fed724469a6681c7b827156) stays in its own repository. Local playback and Apple Music share one roadmap. Native Apple Music lossless remains an open feasibility question on Windows and Linux.

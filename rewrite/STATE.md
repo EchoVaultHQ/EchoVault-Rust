@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — Paused by user at P10 parity follow-up. Home 03fa271, then “Restore player controls, shortcuts and desktop artwork”. Windows fixture and Clippy passed. No jobs running. P16 release remains blocked.
+**Current step** — P10 active. Reference update, Home insets and GPUI drag probes verified at 150% on Windows. Frozen all-feature Clippy and snapshot build passed. Logs target/parity-pin{,-ui}.log.
 
-**Next action** — Resume from [player evidence](evidence/P00-parity.md#player-follow-up). Compare pinned PlayerBar and Library with apps/desktop/src/controls.rs and surfaces.rs. Check actual pointer drag and compact widths, then Library functions. Rebuild portable package after parity work. No pushes.
+**Next action** — Next apps/desktop/src/surfaces.rs and browse.rs. Match Library grouping and saved sorting, artist facts and detail actions. Compact rail overflow remains open until the new panel layout.
 
 ## Repository boundaries
 
@@ -11,10 +11,10 @@
 | Role | Location and revision |
 |---|---|
 | Writable project | `C:\Users\koushik\Developer\EchoVault-rust`, local `main`, origin `https://github.com/EchoVaultHQ/EchoVault-rust.git` |
-| Read-only reference | Sibling `../EchoVault`, version 2.10.11-beta at `cbc6a4c9d99c707e72f3c81298f46ade6ca03635` |
+| Read-only reference | Sibling `../EchoVault`, version 2.10.12-beta at `a2beea9a243f8e840fed724469a6681c7b827156` (local main fast-forwarded by user request, original working tree preserved). [Delta](evidence/reference-update.md) |
 | Planning provenance | Adapted from EchoVault planning commit `179fd14`. The old branch and its checkpoint have no authority over this checkout. |
 
-- Never push to main. No other push unless explicitly requested. Keep installs within user-approved scope. No automatic downloads or toolchain upgrades.
+- Never push to the original repository. No further Rust pushes unless requested. GitHub Rust main last synced at 835d48d. Keep installs within user-approved scope. No automatic downloads or toolchain upgrades.
 - Codex owns all work and verification. Follow [PLAN.md](PLAN.md) in order. [ARCHITECTURE.md](ARCHITECTURE.md) describes the target. Keep Apple Music and local playback together.
 - Windows Git fallback is `C:\Program Files\Git\cmd\git.exe`. An empty remote can show a missing upstream until publication. No push or upstream repair is needed.
 - Before this handoff the earlier session probed tools and ran a temporary, reduced npm install with scripts disabled under `%TEMP%\echovault-p00-cbc6a4c`. It ended with 215 packages added outside both checkouts. The exported manifest was modified there. Do not treat that copy as the reference or its dependencies as a tested baseline. No Vitest or application tests ran.

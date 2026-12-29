@@ -25,13 +25,13 @@ if ((& $git branch --show-current) -ne 'main') { throw 'Verify the intended loca
 
 ```powershell
 $reference = Join-Path (Split-Path $root -Parent) 'EchoVault'
-$baseline = 'cbc6a4c9d99c707e72f3c81298f46ade6ca03635'
+$baseline = 'a2beea9a243f8e840fed724469a6681c7b827156'
 & $git --no-optional-locks -C $reference cat-file -e "$baseline^{commit}"
 if ($LASTEXITCODE -ne 0) { throw 'Check the sibling location or use the pinned GitHub reference' }
 & $git --no-optional-locks -C $reference show "${baseline}:src/backend/main/ipcHandlers.js"
 ```
 
-If the sibling is absent, read the [pinned source tree](https://github.com/EchoVaultHQ/EchoVault/tree/cbc6a4c9d99c707e72f3c81298f46ade6ca03635) when available. Record inaccessible evidence. Do not guess from a different revision. A missing remote upstream on this initially empty repository is expected until publication.
+If the sibling is absent, read the [pinned source tree](https://github.com/EchoVaultHQ/EchoVault/tree/a2beea9a243f8e840fed724469a6681c7b827156) when available. Record inaccessible evidence. Do not guess from a different revision. A missing remote upstream on this initially empty repository is expected until publication.
 
 3. Read the active step and relevant numbered architecture sections only. Inspect changed files and the last commit. Recover interrupted work by verifying the smallest relevant test or probe before resuming edits. Preserve unrelated files. Never blanket clean, reset, stash or stage all.
 4. Update STATE.md to **active** with the exact paths, next action and expected check before substantial work. Start with one observable behavior. Test the smallest coherent change and update the checkpoint before starting the next slice.
