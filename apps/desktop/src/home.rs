@@ -27,10 +27,10 @@ pub(super) struct HomeData {
     gb: f64,
 }
 
-struct Format {
-    codec: &'static str,
-    tier: &'static str,
-    detail: String,
+pub(super) struct Format {
+    pub codec: &'static str,
+    pub tier: &'static str,
+    pub detail: String,
 }
 
 fn decimal(n: f64) -> String {
@@ -48,7 +48,7 @@ fn grouped(n: usize) -> String {
     result
 }
 
-fn describe(s: &Song) -> Option<Format> {
+pub(super) fn describe(s: &Song) -> Option<Format> {
     let a = &s.audio;
     let (codec, lossy) = match a.extension.as_str() {
         "flac" => ("FLAC", false),
@@ -278,7 +278,7 @@ impl Shell {
             _ => self.tr("Your Playlists", "あなたのプレイリスト"),
         }
     }
-    fn count_label(&self, count: usize) -> String {
+    pub(super) fn count_label(&self, count: usize) -> String {
         format!(
             "{} {}",
             count,

@@ -282,7 +282,12 @@ impl Library {
     pub fn preference(&self, key: &str, change: Option<&str>) -> Result<Option<String>> {
         if !matches!(
             key,
-            "locale" | "theme" | "motion" | "onboarding-completed:v1"
+            "locale"
+                | "theme"
+                | "motion"
+                | "onboarding-completed:v1"
+                | "libraryAlbumSort"
+                | "artistsSort"
         ) {
             return Err("unsupported setting".into());
         }
@@ -290,6 +295,8 @@ impl Library {
             if !matches!(
                 (key, value),
                 ("locale", "ja" | "en")
+                    | ("libraryAlbumSort", "recent" | "az" | "artist")
+                    | ("artistsSort", "name" | "tracks" | "recent")
                     | ("theme", "paper" | "obsidian" | "album")
                     | ("motion" | "onboarding-completed:v1", "1" | "0")
             ) {

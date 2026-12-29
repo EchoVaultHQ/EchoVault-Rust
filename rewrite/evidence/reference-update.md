@@ -12,3 +12,11 @@ The user authorized a safe update of the separate original repository. A non-for
 ## Windows input checks
 
 After 835d48d, Home margin changes follow the new HomePage and Shelf. Frozen strict all-feature workspace Clippy, desktop snapshots build and target/debug/echovault.exe --fixture --verify passed. GPUI mouse down, move and release hit the paused scrubber at 25% (3 s), the compact vertical volume slider at 36% and wide horizontal slider at 72%. The same occurrence remained paused. Tested logical window widths 790 and 1280 at 150% scale with a generated profile. This exercises GPUI dispatch, not a physical mouse. The compact rail clips after playlist creation. Replace the old inline playlist shortcut with the new panels. Logs target/parity-pin.log and target/parity-pin-ui.log.
+
+## P10 Library, Artists and albums
+
+[Library](P10/album-sort.png) · [Artists](P10/artists.png) · [Artist detail](P10/artist.png) · [Album](P10/album.png) · [Japanese compact layout](P10/compact.png)
+
+After e838d45 the desktop caches title order, group membership and artist totals separately from database ID order. Album grouping follows Library.vue by name across artists. Artist spelling normalization, per-artist album and title order, format summaries, keyboard-independent letter jumps, six persisted sort choices, detail playback and shuffle were added. ICU4X 2.4 from crates.io provides accent-insensitive numeric ordering and normalization. Tint is sampled once per album visit from the rendered BGRA cover. The animated aurora and exact text metrics, all catalog states, live remote results and matching Electron captures remain open.
+
+Windows frozen desktop and storage tests with snapshots passed 29 with one native test excluded. Strict all-target all-feature workspace Clippy passed. The GPUI fixture verified sort preferences, artist selection and queue contents, shuffle and the input probes. Fixed an undersized album header, a borrow check and a pixel chunk lint. Logs target/parity-hero3.log and target/parity-hero3-ui.log.

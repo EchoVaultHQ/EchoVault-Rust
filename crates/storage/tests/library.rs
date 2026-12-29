@@ -101,3 +101,24 @@ fn home_shelves_and_file_facts_survive_reopen() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn browse_sort_preferences() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let file = root.path().join("sort.sqlite");
+    let db = Library::open(&file)?;
+    db.preference("artistsSort", Some("tracks"))?;
+    db.preference("libraryAlbumSort", Some("artist"))?;
+    assert!(db.preference("artistsSort", Some("az")).is_err());
+    drop(db);
+    let db = Library::open(&file)?;
+    assert_eq!(
+        db.preference("artistsSort", None)?.as_deref(),
+        Some("tracks")
+    );
+    assert_eq!(
+        db.preference("libraryAlbumSort", None)?.as_deref(),
+        Some("artist")
+    );
+    Ok(())
+}

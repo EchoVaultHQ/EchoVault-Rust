@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P10 active. Reference update, Home insets and GPUI drag probes verified at 150% on Windows. Frozen all-feature Clippy and snapshot build passed. Logs target/parity-pin{,-ui}.log.
+**Current step** — P10 active. Local checkpoint “Match library sorting, artist groups and album playback” follows e838d45. Windows 29 tests plus native GUI probes and strict Clippy passed. See evidence/reference-update.md.
 
-**Next action** — Next apps/desktop/src/surfaces.rs and browse.rs. Match Library grouping and saved sorting, artist facts and detail actions. Compact rail overflow remains open until the new panel layout.
+**Next action** — Implement updated TopBar and SearchResults in apps/desktop/src. Exercise commands, localized typing, local artist and playlist results and stale-query cancellation with frozen snapshots.
 
 ## Repository boundaries
 

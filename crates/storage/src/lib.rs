@@ -53,6 +53,8 @@ pub fn export_preferences(storage: &Value) -> Value {
             if match k.as_str() {
                 "locale" => matches!(s, "en" | "ja"),
                 "ambient" => matches!(s, "0" | "1"),
+                "libraryAlbumSort" => matches!(s, "recent" | "az" | "artist"),
+                "artistsSort" => matches!(s, "name" | "tracks" | "recent"),
                 "accentColor" => {
                     s.len() == 7
                         && s.starts_with('#')

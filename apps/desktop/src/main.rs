@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod browse;
 mod controls;
 mod home;
 mod icons;
@@ -40,6 +41,10 @@ enum Intent {
     Forward,
     Play(usize),
     PlayRow(usize),
+    SortMenu,
+    Sort(usize),
+    Jump(usize),
+    PlayGroup(Page, bool),
     Select(echovault_domain::QueueEntryId),
     Shelf(usize, usize),
     Shuffle,
@@ -76,6 +81,7 @@ enum Intent {
 struct Shell {
     player: Runtime,
     home_data: home::HomeData,
+    browse: browse::Browse,
     controls: controls::Controls,
     focus: FocusHandle,
     page: Page,
@@ -244,6 +250,9 @@ impl Shell {
         use Intent::*;
         self.menu = None;
         let was = self.page;
+        if !matches!(a, SortMenu) {
+            self.browse.menu = false;
+        }
         if !matches!(a, Popup(_) | Volume(_) | Mute | Equalize(..) | ResetEq) {
             self.controls.open = None;
         }
@@ -285,6 +294,10 @@ impl Shell {
                     self.page = p;
                 }
             }
+            SortMenu => self.browse.menu = !self.browse.menu,
+            Sort(n) => self.sort_grid(n),
+            Jump(row) => self.browse.jump(row),
+            PlayGroup(page, shuffle) => self.play_group(page, shuffle),
             PlayRow(n) => {
                 let ids = self.filtered();
                 self.queue_from(ids, n, None);
@@ -432,6 +445,10 @@ impl Shell {
                 });
             }
         }
+        if was != self.page {
+            self.browse.reset();
+            self.enter_detail();
+        }
         if was != self.page && matches!(self.page, Page::Home | Page::Playlists) {
             self.home_data.reload(&self.player);
         }
@@ -521,6 +538,7 @@ impl Shell {
             "k" if k.modifiers.control || k.modifiers.platform => Intent::Go(Page::Search),
             "left" if k.modifiers.alt => Intent::Back,
             "right" if k.modifiers.alt => Intent::Forward,
+            "escape" if self.browse.menu => Intent::SortMenu,
             "escape" if self.controls.open.is_some() => {
                 self.controls.open = None;
                 cx.notify();
@@ -1048,6 +1066,7 @@ fn main() -> echovault_storage::Result<()> {
                     Shell {
                         controls: Default::default(),
                         home_data: home::HomeData::load(&player),
+                        browse: browse::Browse::load(&player),
                         tour,
                         player,
                         focus,
@@ -1261,7 +1280,11 @@ fn verify_pointer(stage: u8, frame: u32, window: &mut Window, cx: &mut Context<S
                 assert_eq!(snap.phase, Phase::Paused);
                 assert_eq!(s.player.current(), Some(0));
                 println!("PASS GPUI drag seek 25% paused, volume 36% compact and 72% wide");
-                w.remove_window();
+                s.act(Intent::Locale, w);
+                s.act(Intent::Theme, w);
+                s.act(Intent::SortMenu, w);
+                verify_browse(0, 0, w, cx);
+                cx.notify();
                 return;
             }
             _ => {}
@@ -1324,5 +1347,60 @@ fn probe_drag(w: &Window, cx: &mut App, b: Bounds<Pixels>, fraction: f32) {
             }),
             cx,
         );
+    });
+}
+
+fn verify_browse(stage: u8, frame: u32, window: &mut Window, cx: &mut Context<Shell>) {
+    cx.on_next_frame(window,move|s,w,cx|{
+        assert!(frame<360,"browse stage {stage} {:?}",s.player.view.latest().phase);
+        let mut next=stage;
+        if frame>=3{
+            match stage{
+                0=>{
+                    assert!(s.browse.menu);
+                    capture(w,"album-sort");
+                    s.act(Intent::Sort(1),w);
+                    assert_eq!(s.player.db.preference("libraryAlbumSort",None).unwrap().as_deref(),Some("az"));
+                    s.act(Intent::Go(Page::Artists),w);
+                    next+=1;
+                }
+                1=>{
+                    capture(w,"artists");
+                    s.act(Intent::Sort(2),w);
+                    s.act(Intent::Go(Page::Artist(0)),w);
+                    assert_eq!(s.filtered(),[6,0]);
+                    next+=1;
+                }
+                2=>{
+                    capture(w,"artist");
+                    s.act(Intent::PlayGroup(s.page,false),w);
+                    next+=1;
+                }
+                3 if s.player.current()==Some(6) && s.player.view.latest().phase==Phase::Playing=>{
+                    assert_eq!(s.player.view.latest().queue.entries().len(),2);
+                    s.act(Intent::PlayRow(1),w);
+                    next+=1;
+                }
+                4 if s.player.current()==Some(0) && s.player.view.latest().phase==Phase::Playing=>{
+                    assert_eq!(s.player.view.latest().queue.entries().len(),2);
+                    s.act(Intent::Go(Page::Album(1)),w);
+                    next+=1;
+                }
+                5=>{
+                    capture(w,"album");
+                    s.act(Intent::PlayGroup(s.page,true),w);
+                    next+=1;
+                }
+                6 if s.player.current()==Some(1) && s.player.view.latest().phase==Phase::Playing && s.player.view.latest().queue.shuffled()=>{
+                    assert_eq!(s.player.view.latest().queue.entries().len(),1);
+                    println!("PASS Library sorting, artist list, detail, track selection and album shuffle");
+                    w.remove_window();
+                    return;
+                }
+                _=>{}
+            }
+        }
+        cx.notify();
+        verify_browse(next,if next==stage{frame+1}else{0},w,cx);
     });
 }

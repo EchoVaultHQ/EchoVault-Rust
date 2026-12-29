@@ -27,21 +27,26 @@ impl Shell {
                 .copied()
                 .collect();
         }
-        self.player
-            .songs
-            .iter()
-            .enumerate()
-            .filter(|(i, s)| match self.page {
-                Page::Liked => self.likes.contains(i),
-
-                Page::Artist(n) => s.artist == self.player.songs[n].artist,
-                Page::Album(n) => s.album == self.player.songs[n].album,
-                _ => true,
-            })
-            .map(|(i, _)| i)
-            .collect()
+        if let Some(ids) = self.browse.tracks(&self.player.songs, self.page) {
+            return ids.to_vec();
+        }
+        if self.page == Page::Liked {
+            let liked = self
+                .likes
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>();
+            return self
+                .browse
+                .titles
+                .iter()
+                .copied()
+                .filter(|i| liked.contains(i))
+                .collect();
+        }
+        self.browse.titles.clone()
     }
-    fn track(&self, i: usize, n: usize, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn track(&self, i: usize, n: usize, width: f32, cx: &mut Context<Self>) -> Div {
         let s = &self.player.songs[i];
         row()
             .w(px((width - 50.).max(120.)))
@@ -103,20 +108,8 @@ impl Shell {
             Liked => self.tr("Liked Songs", "お気に入り").into(),
             _ => self.tr("All Songs", "すべての曲").into(),
         };
-        let mut ids = self.filtered();
-        let grid = matches!(self.page, Library | Artists);
-        let artist = self.page == Artists;
-        if grid {
-            let mut seen = std::collections::HashSet::new();
-            ids.retain(|&i| seen.insert((&songs[i].artist, (!artist).then_some(&songs[i].album))));
-        }
+        let ids = self.filtered();
         let count = ids.len();
-        let columns = if grid {
-            (((width - 44.) / 164.) as usize).max(1)
-        } else {
-            1
-        };
-        let side = ((width - 48.) / columns as f32 - 16.).max(50.);
         let mut body = col().p_6().size_full().gap_4().child(
             row()
                 .gap_3()
@@ -145,45 +138,20 @@ impl Shell {
                 "曲   ·   Apple Music を利用できません",
             )));
         }
-        let list = uniform_list(
-            "collection",
-            count.div_ceil(columns),
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|n| {
-                        if !grid {
-                            return this.track(ids[n], n, width, cx);
-                        }
-                        let mut line = row().gap_4().pb_5();
-                        for &i in &ids[n * columns..((n + 1) * columns).min(count)] {
-                            let s = &this.player.songs[i];
-                            let next = if artist { Artist(i) } else { Album(i) };
-                            let label = if artist { &s.artist } else { &s.album };
-                            line = line.child(
-                                this.button(("tile", i), Intent::Go(next), cx)
-                                    .w(px(side))
-                                    .flex_col()
-                                    .items_start()
-                                    .rounded_lg()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .overflow_hidden()
-                                            .when(artist, |d| d.rounded_full())
-                                            .child(this.cover(i, side)),
-                                    )
-                                    .child(div().truncate().child(label.clone()))
-                                    .when(!artist, |d| d.child(this.note(s.artist.clone()))),
-                            );
-                        }
-                        line
-                    })
-                    .collect::<Vec<_>>()
-            }),
+        body.child(
+            uniform_list(
+                "collection",
+                count,
+                cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .map(|n| s.track(ids[n], n, width, cx))
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .flex_1()
+            .min_h_0()
+            .w_full(),
         )
-        .flex_1()
-        .min_h_0();
-        body.child(list.w_full())
     }
     fn media(&self, cx: &mut Context<Self>) -> Div {
         let mut body = col()
@@ -236,6 +204,7 @@ impl Shell {
                             match result {
                                 Ok(songs) => {
                                     s.player.songs = songs;
+                                    s.browse = browse::Browse::load(&s.player);
                                     s.player.error = None;
                                     s.menu = None;
                                     s.back.clear();
@@ -263,7 +232,9 @@ impl Shell {
         let page = match self.page {
             Home => self.home(width, cx),
             Playlists => self.playlists_page(cx),
-            Library | Songs | Artists | Artist(_) | Album(_) | Search | Liked | Playlist(_) => {
+            Library | Artists => return self.grid_page(width, cx),
+            Artist(_) | Album(_) => return self.detail_page(width, cx),
+            Songs | Search | Liked | Playlist(_) => {
                 return self.collection(width, cx);
             }
             Apple => col()
