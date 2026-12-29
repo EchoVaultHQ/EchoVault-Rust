@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — P10 search tested at 8263f23 plus the local search changes. See reference-update.md for paths, tests, logs and gaps.
+**Current step** — P10 Apple unavailable, profile and settings tested after 029357b. See reference-update.md for details. Live Apple and full settings parity open.
 
-**Next action** — Check Apple discovery unavailable state, then profile and settings via the pinned settingsIndex. No live service access.
+**Next action** — Implement new SideNav groups, Map and Stats and test at compact and wide sizes. Clear stale searches on navigation.
 
 ## Repository boundaries
 

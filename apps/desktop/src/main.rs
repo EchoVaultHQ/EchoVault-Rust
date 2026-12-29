@@ -9,6 +9,8 @@ mod measure;
 mod platform;
 mod runtime;
 mod search;
+mod settings;
+use field::Target;
 mod surfaces;
 use echovault_core::{Command, Phase};
 use echovault_desktop::{Layout, Panel};
@@ -39,6 +41,7 @@ enum Page {
 #[derive(Clone, Copy)]
 enum Intent {
     Go(Page),
+    Tab(usize),
     Back,
     Forward,
     Play(usize),
@@ -89,6 +92,8 @@ struct Shell {
     page: Page,
     back: Vec<Page>,
     forward: Vec<Page>,
+    settings: settings::Settings,
+    input: Target,
     editor: field::Editor,
     command_index: usize,
     command_scroll: ScrollHandle,
@@ -255,8 +260,8 @@ impl Shell {
         use Intent::*;
         self.menu = None;
         let was = self.page;
-        if matches!(a, Go(_) | Back | Forward | Mini) {
-            self.editor.blur();
+        if matches!(a, Go(_) | Tab(_) | Back | Forward | Mini) {
+            self.finish_input();
         }
         if !matches!(a, SortMenu) {
             self.browse.menu = false;
@@ -283,7 +288,14 @@ impl Shell {
             Equalize(n, db) => self.equalize(Some((n, db))),
             ResetEq => self.equalize(None),
             Preset(n) => self.preset(n),
+            Tab(index) => {
+                self.act(Go(Page::Settings), w);
+                self.select_tab(index);
+            }
             Go(p) => {
+                if p == Page::Profile {
+                    self.select_tab(0);
+                }
                 if self.page != p {
                     self.back.push(self.page);
                     self.forward.clear();
@@ -545,6 +557,7 @@ impl Shell {
         if k.key == "k" && (k.modifiers.control || k.modifiers.platform)
             || k.key == "/" && !self.editor.active
         {
+            self.finish_input();
             self.editor.start(self.editor.text.clone());
             self.command_index = 0;
             self.command_scroll.scroll_to_item(0);
@@ -674,36 +687,41 @@ impl Shell {
                                     .size(px(18.)),
                             )
                             .child(self.field(
-                                if self.page == Page::Settings {
+                                Target::Search,
+                                if matches!(self.page, Page::Settings | Page::Profile) {
                                     self.tr("Search settings...", "設定を検索...")
                                 } else {
                                     self.tr("Search...", "検索...")
                                 },
                                 cx,
                             ))
-                            .when(self.editor.text.is_empty(), |d| {
-                                d.child(self.note("Ctrl K"))
-                            })
-                            .when(!self.editor.text.is_empty(), |d| {
-                                d.child(
-                                    row()
-                                        .id("clear-search")
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|s, _, w, cx| {
-                                            s.editor.set(String::new());
-                                            s.edited(w, cx);
-                                        }))
-                                        .child(
-                                            svg()
-                                                .data(icons::X.as_bytes())
-                                                .size(px(16.))
-                                                .text_color(self.color(5)),
-                                        ),
-                                )
-                            }),
+                            .when(
+                                self.input != Target::Search || self.editor.text.is_empty(),
+                                |d| d.child(self.note("Ctrl K")),
+                            )
+                            .when(
+                                self.input == Target::Search && !self.editor.text.is_empty(),
+                                |d| {
+                                    d.child(
+                                        row()
+                                            .id("clear-search")
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|s, _, w, cx| {
+                                                s.editor.set(String::new());
+                                                s.edited(w, cx);
+                                            }))
+                                            .child(
+                                                svg()
+                                                    .data(icons::X.as_bytes())
+                                                    .size(px(16.))
+                                                    .text_color(self.color(5)),
+                                            ),
+                                    )
+                                },
+                            ),
                     )
                     .child(div().flex_1())
-                    .child(self.icon("profile", icons::USER, Intent::Go(Page::Profile), cx))
+                    .child(self.profile_icon(cx))
                     .child(self.icon(
                         "theme",
                         if self.light { icons::MOON } else { icons::SUN },
@@ -785,7 +803,7 @@ impl Render for Shell {
                 MouseButton::Left,
                 cx.listener(|s, _, _, cx| {
                     if s.editor.active {
-                        s.editor.blur();
+                        s.finish_input();
                         cx.notify();
                     }
                 }),
@@ -1079,7 +1097,10 @@ fn main() -> echovault_storage::Result<()> {
                                         80
                                     };
                                     let current = snapshot.revision;
-                                    if s.home_data.expire() || current != revision {
+                                    if s.expire_saved()
+                                        || s.home_data.expire()
+                                        || current != revision
+                                    {
                                         revision = current;
                                         cx.notify();
                                     }
@@ -1101,6 +1122,8 @@ fn main() -> echovault_storage::Result<()> {
                     let likes = player.liked();
                     Shell {
                         controls: Default::default(),
+                        settings: settings::Settings::load(&player),
+                        input: Target::Search,
                         home_data: home::HomeData::load(&player),
                         browse: browse::Browse::load(&player),
                         tour,

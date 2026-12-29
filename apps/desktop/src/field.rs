@@ -3,6 +3,11 @@ use super::*;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Search,
+    Name,
+}
 type FieldLayout = Rc<RefCell<Option<(ShapedLine, Point<Pixels>)>>>;
 #[derive(Default)]
 pub struct Editor {
@@ -106,9 +111,13 @@ impl Editor {
     }
 }
 impl Shell {
-    pub fn field(&self, placeholder: &'static str, cx: &mut Context<Self>) -> Div {
+    pub fn field(&self, target: Target, placeholder: &'static str, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
-        let e = &self.editor;
+        let e = if target == self.input {
+            &self.editor
+        } else {
+            &self.settings.other
+        };
         let text: SharedString = e.text.clone().into();
         let active = e.active;
         let selection = e.range();
@@ -183,7 +192,8 @@ impl Shell {
             .child(draw)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                    s.focus_input(target);
                     let field = &mut s.editor;
                     field.active = true;
                     s.focus.focus(w, cx);
@@ -201,8 +211,9 @@ impl Shell {
                     cx.notify();
                 }),
             )
-            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                if s.editor.active
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                if s.input == target
+                    && s.editor.active
                     && e.pressed_button == Some(MouseButton::Left)
                     && let Some(i) = s.editor.hit(e.position)
                 {

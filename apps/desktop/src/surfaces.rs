@@ -222,75 +222,12 @@ impl Shell {
             Songs | Search | Liked | Playlist(_) => {
                 return self.collection(width, cx);
             }
-            Apple => col()
-                .gap_4()
-                .child(self.heading("Apple Music", 48.))
-                .child(self.note(self.tr(
-                    "Apple Music playback is unavailable on this device.",
-                    "このデバイスでは Apple Music を再生できません。",
-                ))),
+            Apple => self.apple_unavailable(),
             Media => self.media(cx),
             Enhance => col()
                 .child(self.heading("Enhance", 42.))
                 .child(self.note(self.tr("Unavailable", "利用できません"))),
-            Profile | Settings => {
-                let mut body = col()
-                    .gap_5()
-                    .child(self.heading(self.tr("Settings", "設定"), 46.));
-                let nav = col()
-                    .gap_2()
-                    .w(px(184.))
-                    .child(
-                        self.button("settings-profile", Intent::Go(Profile), cx)
-                            .h(px(40.))
-                            .child(self.tr("Profile", "プロフィール")),
-                    )
-                    .child(
-                        self.button("appearance", Intent::Go(Settings), cx)
-                            .h(px(40.))
-                            .child(self.tr("Appearance", "外観")),
-                    )
-                    .child(
-                        self.button("locale", Intent::Locale, cx)
-                            .h(px(40.))
-                            .child(self.tr("Language & Region", "言語と地域")),
-                    );
-                let pane = if self.page == Profile {
-                    col()
-                        .gap_3()
-                        .child(self.heading(self.tr("Profile", "プロフィール"), 32.))
-                        .child(self.note(if self.player.fixture {
-                            "Fixture"
-                        } else {
-                            "EchoVault"
-                        }))
-                } else {
-                    col()
-                        .gap_4()
-                        .child(self.heading(self.tr("Appearance", "外観"), 32.))
-                        .child(self.button("motion", Intent::Motion, cx).h(px(40.)).child(
-                            if self.layout.reduced_motion {
-                                self.tr("Reduced motion", "視差効果を減らす")
-                            } else {
-                                self.tr("Motion", "モーション")
-                            },
-                        ))
-                        .child(
-                            self.card()
-                                .p_4()
-                                .gap_3()
-                                .child(self.tr("Theme", "テーマ"))
-                                .child(
-                                    self.button("swap", Intent::Theme, cx)
-                                        .h(px(44.))
-                                        .bg(self.color(2))
-                                        .child(if self.light { "Obsidian" } else { "Paper" }),
-                                ),
-                        )
-                };
-                body = body.child(row().items_start().gap_5().child(nav).child(pane.flex_1()));
-                body
-            }
+            Profile | Settings => return self.settings_page(width, cx),
             Immersive => col(),
         };
         col().size_full().child(

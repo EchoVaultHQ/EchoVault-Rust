@@ -1,6 +1,6 @@
 use super::*;
 use icons::*;
-type Item = (&'static str, &'static str, Option<Intent>);
+pub(super) type Item = (&'static str, &'static str, Option<Intent>);
 impl Shell {
     fn commands(&self) -> Vec<Item> {
         use Intent::*;
@@ -72,7 +72,6 @@ impl Shell {
                 Panel(echovault_desktop::Panel::Lyrics),
             ),
             (true, "Profile", "プロフィール", USER, Go(Profile)),
-            (true, "Appearance", "外観", SUN, Go(Settings)),
             (
                 true,
                 "Media folders",
@@ -86,14 +85,20 @@ impl Shell {
                 items.push((label, icon, Some(action)));
             }
         }
+        self.setting_commands(&q, &mut items);
         items
     }
     fn palette(&self) -> bool {
         self.editor.text.is_empty()
             || self.editor.text.starts_with('>')
-            || self.page == Page::Settings
+            || matches!(self.page, Page::Settings | Page::Profile)
     }
     pub(super) fn edited(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.input != Target::Search {
+            w.notify_text_input_changed(&self.focus);
+            cx.notify();
+            return;
+        }
         self.command_index = 0;
         self.command_scroll.scroll_to_item(0);
         if !self.palette() {
@@ -127,6 +132,17 @@ impl Shell {
         if self.editor.composing() {
             return;
         }
+        if self.input != Target::Search {
+            match k.key.as_str() {
+                "enter" | "escape" => {
+                    self.finish_input();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+                _ => self.edit_key(k, w, cx),
+            }
+            return;
+        }
         match k.key.as_str() {
             "escape" => self.editor.blur(),
             "enter" if self.palette() => self.run_command(self.command_index, w, cx),
@@ -146,7 +162,11 @@ impl Shell {
         cx.notify();
     }
     pub(super) fn command_popup(&self, width: f32, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.editor.active || !self.palette() || self.editor.composing() {
+        if self.input != Target::Search
+            || !self.editor.active
+            || !self.palette()
+            || self.editor.composing()
+        {
             return None;
         }
         let items = self.commands();
@@ -325,7 +345,7 @@ pub(super) fn verify(stage: u8, frame: u32, window: &mut Window, cx: &mut Contex
             5=>{keys(w,&["h","a","r","u"],cx);next+=1;}
             6 if !s.searching=>{assert_eq!(s.page,Page::Search);assert_eq!(s.matches.len(),2);assert_eq!(s.search_artists("haru").len(),1);next+=1;}
             7=>{capture(w,"search");keys(w,&["escape"],cx);next+=1;}
-            8=>{assert!(!s.editor.active);println!("PASS native Ctrl+K, command selection, IME text dispatch, artist and track results, Escape");w.remove_window();return;}
+            8=>{assert!(!s.editor.active);println!("PASS native Ctrl+K, command selection, IME text dispatch, artist and track results, Escape");s.act(Intent::Go(Page::Apple),w);cx.notify();settings::verify(0,0,w,cx);return;}
             _=>{}
         }
     }

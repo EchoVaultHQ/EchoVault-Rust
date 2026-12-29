@@ -26,3 +26,11 @@ Windows frozen desktop and storage tests with snapshots passed 29 with one nativ
 [Command list](P10/commands.png) · [Local results](P10/search.png)
 
 After 8263f23, desktop Cargo.toml and Cargo.lock resolve cached unicode-segmentation for the GPUI field. Desktop field.rs, main.rs, search.rs, surfaces.rs and browse.rs implement text editing, selected ranges in UTF-16, a 400 ms local search delay, compact song, artist and playlist matches, expanded songs and the top bar menu. Strict workspace Clippy, 30 desktop/storage tests with one ignored, and the isolated Windows app passed. Corrected a verification borrow, lint findings and a popup offset. The final run included keyboard wrap, selection, text dispatch, Escape and two tracks plus one artist matching Haru. See target/parity-search2*.log and target/parity-command*.log. Physical IME, full settings destinations, provider suggestions and visual comparison remain outstanding.
+
+## P10 Apple Music, Profile and Settings
+
+[Apple Music](P10/apple-unavailable.png) · [Profile](P10/profile.png) · [Japanese](P10/general-ja.png) · [Connectors](P10/connectors.png)
+
+After 029357b, apps/desktop settings.rs, field.rs, main.rs, surfaces.rs, search.rs, icons.rs and assets implement the unsupported state, six-tab layout, settings search, profile editing and links to existing controls. Storage library.rs validates the remembered tab. Reused cached base64 0.23.1 via desktop Cargo.toml and Cargo.lock. Avatar thumbnails are stored inside the generated profile database as bounded PNG data URIs. No original avatar paths opened. Apple discovery and playback are blocked. Missing controls, connector workflows, shortcut customization and exact theme/layout parity remain open. The pinned Widevine restart advice cannot enable playback here and was omitted.
+
+Strict workspace Clippy passed after resolving the test attribute import. 31 desktop and storage tests passed, one ignored. Windows GPUI fixture passed display name Enter, selection persistence, JA and earlier regression checks. Image test uses generated pixels. File picker and physical IME untested. Logs target/parity-settings*.log.

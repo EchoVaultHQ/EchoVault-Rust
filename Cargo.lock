@@ -1521,6 +1521,7 @@ dependencies = [
 name = "echovault-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "echovault-apple-music",
  "echovault-core",
  "echovault-domain",

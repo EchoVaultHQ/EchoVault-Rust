@@ -288,6 +288,7 @@ impl Library {
                 | "onboarding-completed:v1"
                 | "libraryAlbumSort"
                 | "artistsSort"
+                | "settingsTab"
         ) {
             return Err("unsupported setting".into());
         }
@@ -296,6 +297,15 @@ impl Library {
                 (key, value),
                 ("locale", "ja" | "en")
                     | ("libraryAlbumSort", "recent" | "az" | "artist")
+                    | (
+                        "settingsTab",
+                        "general"
+                            | "playback"
+                            | "appearance"
+                            | "shortcuts"
+                            | "about"
+                            | "connectors"
+                    )
                     | ("artistsSort", "name" | "tracks" | "recent")
                     | ("theme", "paper" | "obsidian" | "album")
                     | ("motion" | "onboarding-completed:v1", "1" | "0")
