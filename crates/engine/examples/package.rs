@@ -75,10 +75,34 @@ fn main() -> Result<()> {
     if !tree.status.success() {
         return Err("dependency review failed".into());
     }
-    let output = String::from_utf8(tree.stdout)?;
+    let mut output = String::from_utf8(tree.stdout)?;
+    // The embedded sign-in module has a separate lockfile and target.
+    if cfg!(windows) && std::env::var_os("ECHOVAULT_WASM_BINDGEN").is_some() {
+        let login = Command::new("cargo")
+            .args([
+                "tree",
+                "--frozen",
+                "--manifest-path",
+                "apps/apple-login/Cargo.toml",
+                "--target",
+                "wasm32-unknown-unknown",
+                "--prefix",
+                "none",
+                "--format",
+                "{p} {l}",
+                "-e",
+                "normal,build",
+            ])
+            .output()?;
+        if !login.status.success() {
+            return Err("sign-in dependency review failed".into());
+        }
+        output.push('\n');
+        output.push_str(&String::from_utf8(login.stdout)?);
+    }
     let packages = output
         .lines()
-        .filter(|line| !line.starts_with("echovault-"))
+        .filter(|line| !line.trim().is_empty() && !line.starts_with("echovault-"))
         .map(|line| line.trim_end_matches(" (*)"))
         .collect::<BTreeSet<_>>();
     if packages.is_empty() || packages.iter().any(|p| p.split_whitespace().count() < 3) {

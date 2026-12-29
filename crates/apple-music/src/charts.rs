@@ -142,7 +142,7 @@ fn parse(bytes: &[u8]) -> Result<Chart, Failure> {
     })
 }
 #[derive(Clone)]
-pub struct Client(ureq::Agent);
+pub struct Client(pub(crate) ureq::Agent);
 impl Default for Client {
     #[expect(
         deprecated,

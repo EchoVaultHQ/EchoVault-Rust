@@ -280,7 +280,7 @@ impl Shell {
                     .child(
                         self.heading(self.tr("Connect Apple Music", "Apple Music に接続"), 26.),
                     )
-                    .child(self.note(self.tr("MusicKit authorization is unavailable. Sign-in alone cannot sync or play songs.","MusicKit 認証は未対応です。サインインだけでは同期・再生できません。")))
+                    .child(self.note(self.tr("Connect your subscription to browse your library. Protected playback is unavailable.","サインインしてライブラリを確認できます。保護された音源の再生は未対応です。")))
                     .child(self.sign_in_button(cx))
                     .child(row().id("apple-saved-library").cursor_pointer().child(self.tr("Saved in EchoVault","EchoVault に保存"))
                         .on_click(cx.listener(|s,_,_,cx|{s.apple.show_saved();cx.notify();})))

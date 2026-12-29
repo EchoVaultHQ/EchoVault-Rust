@@ -4,6 +4,7 @@
 //! cross the account interface. The platform owns login and cursor storage.
 //! The separate public chart client only handles public Apple Music links.
 pub mod charts;
+pub mod library;
 use echovault_domain::*;
 use echovault_providers::{Operation, Transport};
 use std::time::Duration;

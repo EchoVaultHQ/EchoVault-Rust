@@ -1,4 +1,4 @@
-//! Dedicated Apple sign-in surface only. No browsing, playback, IPC or cookie reads.
+//! Dedicated Apple sign-in surface only. Accept the MusicKit grant only from the local module. No cookie access.
 use gpui::{Div, Window};
 use std::path::Path;
 
@@ -6,6 +6,8 @@ use std::path::Path;
 pub enum Status {
     Loading,
     Ready,
+    Checked,
+    Denied,
     Blocked,
     Failed,
 }
@@ -28,12 +30,22 @@ mod platform {
     use super::*;
     use gpui::{Bounds, Pixels, canvas, div, prelude::*};
     use std::{cell::Cell, rc::Rc};
-    use wry::{
-        NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder,
-        WebViewBuilderExtWindows,
-    };
+    use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
-    fn allowed(address: &str) -> bool {
+    use echovault_apple_music::library::Credentials;
+    use std::{borrow::Cow, cell::RefCell};
+    const SIGN_IN: &str = "https://evlogin.localhost/index.html";
+    #[cfg(musickit_login)]
+    const BINDINGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/echovault_apple_login.js"));
+    #[cfg(musickit_login)]
+    const MODULE: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/echovault_apple_login_bg.wasm"));
+    #[cfg(not(musickit_login))]
+    const BINDINGS: &[u8] = &[];
+    #[cfg(not(musickit_login))]
+    const MODULE: &[u8] = &[];
+
+    fn popup_allowed(address: &str) -> bool {
         let Ok(url) = url::Url::parse(address) else {
             return false;
         };
@@ -41,97 +53,162 @@ mod platform {
             && url.port().is_none()
             && url.username().is_empty()
             && url.password().is_none()
-            && match url.host_str() {
-                Some("music.apple.com") => {
-                    url.path().trim_end_matches('/') == "/login"
-                        && url.query().is_none()
-                        && url.fragment().is_none()
-                }
-                Some("idmsa.apple.com" | "appleid.apple.com") => {
-                    url.path().starts_with("/appleauth/") || url.path().starts_with("/auth/")
-                }
-                _ => false,
-            }
+            && matches!(
+                url.host_str(),
+                Some("authorize.music.apple.com" | "idmsa.apple.com" | "appleid.apple.com")
+            )
     }
-    const SIGN_IN: &str = "https://music.apple.com/login";
+
+    fn resource(uri: &wry::http::Uri, developer: &str) -> wry::http::Response<Cow<'static, [u8]>> {
+        use wry::http::Response;
+        let mut builder=Response::builder().header("Cache-Control","no-store").header("Referrer-Policy","no-referrer")
+          .header("X-Content-Type-Options","nosniff").header("Content-Security-Policy",
+           "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://js-cdn.music.apple.com; style-src 'unsafe-inline' https://js-cdn.music.apple.com; connect-src 'self' https://*.apple.com; img-src data: https://*.mzstatic.com; frame-src https://*.apple.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+        let path = if uri.host() == Some("localhost") && uri.query().is_none() {
+            uri.path()
+        } else {
+            ""
+        };
+        let (mime, body): (&str, Cow<'static, [u8]>) = match path {
+            "/index.html" => {
+                // Only the strictly validated public developer JWT goes into this isolated document.
+                let html = format!(
+                    r#"<!doctype html><html lang="en" data-config="{developer}"><meta charset="utf-8"><title>EchoVault · Apple Music</title>
+                    <body style="background:#151515;color:white;font:16px system-ui;text-align:center;padding:8vh">
+                    <h2>Connect Apple Music</h2><p>Allow EchoVault to read your library. Sign in with Apple in the authorization window.</p>
+                    <button id="authorize" style="background:#fa3158;color:white;border:0;border-radius:22px;padding:12px 20px;font:inherit" disabled>Continue with Apple Music</button>
+                    <script src="https://js-cdn.music.apple.com/musickit/v3/musickit.js"></script>
+                    <script type="module" src="/echovault_apple_login.js"></script></body></html>"#
+                );
+                ("text/html; charset=utf-8", Cow::Owned(html.into_bytes()))
+            }
+            "/echovault_apple_login.js" => ("text/javascript", Cow::Borrowed(BINDINGS)),
+            "/echovault_apple_login_bg.wasm" => ("application/wasm", Cow::Borrowed(MODULE)),
+            _ => {
+                builder = builder.status(404);
+                ("text/plain", Cow::Borrowed(&[]))
+            }
+        };
+        builder
+            .header("Content-Type", mime)
+            .body(body)
+            .expect("static response headers")
+    }
 
     pub struct SignIn {
         view: Rc<WebView>,
         _context: WebContext,
         status: Rc<Cell<Status>>,
+        result: Rc<RefCell<Option<String>>>,
         visible: Rc<Cell<bool>>,
         bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+        started: Cell<std::time::Instant>,
     }
     impl SignIn {
-        pub fn open(window: &Window, root: &Path, preview: bool) -> Option<Self> {
-            let folder = root.join("AppleSignIn");
+        pub fn open(window: &Window, root: &Path, developer: Option<String>) -> Option<Self> {
+            let probe = developer.is_none();
+            let token = developer.unwrap_or_default();
+            if !cfg!(musickit_login) || (!probe && !Credentials::developer_valid(&token)) {
+                return None;
+            }
+            let folder = root.join("MusicKitAuth");
             if !folder.is_absolute() || folder.is_symlink() {
                 return None;
             }
             std::fs::create_dir_all(&folder).ok()?;
             let mut context = WebContext::new(Some(folder));
             let status = Rc::new(Cell::new(Status::Loading));
-            let nav = status.clone();
-            let loaded = status.clone();
             let popup = status.clone();
+            let current = status.clone();
+            let result = Rc::new(RefCell::new(None));
+            let inbox = result.clone();
             if CREATING.replace(true) {
                 return None;
             }
             let view = WebViewBuilder::new_with_web_context(&mut context)
-                // Use WebView2 security defaults, overriding Wry's feature switches.
                 .with_additional_browser_args("")
                 .with_incognito(true)
                 .with_visible(false)
                 .with_devtools(false)
                 .with_autoplay(false)
                 .with_browser_extensions_enabled(false)
-                .with_navigation_handler(move |url| {
-                    let ok = allowed(&url);
-                    nav.set(if ok { Status::Loading } else { Status::Blocked });
-                    ok
+                .with_https_scheme(true)
+                .with_custom_protocol("evlogin".into(), move |_, request| {
+                    let response = resource(request.uri(), &token);
+                    if probe {
+                        println!("SDK probe · {} {}", request.uri().path(), response.status());
+                    }
+                    response
                 })
-                .with_new_window_req_handler(move |_, _| {
-                    popup.set(Status::Blocked);
-                    NewWindowResponse::Deny
+                .with_navigation_handler(move |address| {
+                    if probe {
+                        println!("SDK document navigation allowed: {}", address == SIGN_IN);
+                    }
+                    address == SIGN_IN
+                })
+                .with_new_window_req_handler(move |address, _| {
+                    if !probe && popup_allowed(&address) {
+                        NewWindowResponse::Allow
+                    } else {
+                        popup.set(Status::Blocked);
+                        NewWindowResponse::Deny
+                    }
                 })
                 .with_download_started_handler(|_, _| false)
-                .with_on_page_load_handler(move |event, url| {
-                    if matches!(event, PageLoadEvent::Finished) && loaded.get() == Status::Loading {
-                        let trusted = allowed(&url);
-                        loaded.set(if trusted {
-                            Status::Ready
-                        } else {
-                            Status::Failed
-                        });
-                        if preview {
-                            println!(
-                                "Apple child navigation finished, approved origin = {trusted}"
-                            );
+                .with_ipc_handler(move |msg| {
+                    if probe {
+                        println!(
+                            "SDK bridge reached, expected origin: {}",
+                            msg.uri() == SIGN_IN
+                        );
+                    }
+                    if msg.uri() != SIGN_IN {
+                        return;
+                    }
+                    let body = msg.into_body();
+                    match body.as_str() {
+                        "sdk-tested" if probe => current.set(Status::Checked),
+                        "ready" if !probe => current.set(Status::Ready),
+                        "denied" => current.set(Status::Denied),
+                        grant
+                            if !probe
+                                && matches!(current.get(), Status::Ready | Status::Denied)
+                                && grant.starts_with("grant:") =>
+                        {
+                            let value = &grant["grant:".len()..];
+                            if Credentials::user_valid(value) {
+                                *inbox.borrow_mut() = Some(value.to_owned());
+                            } else {
+                                current.set(Status::Failed);
+                            }
                         }
+                        _ => current.set(Status::Failed),
                     }
                 })
                 .with_url(SIGN_IN)
                 .build_as_child(window);
             CREATING.set(false);
-            let view = view
-                .map_err(|_| {
-                    if preview {
-                        eprintln!("WebView2 child initialization failed");
-                    }
-                })
-                .ok()?;
             Some(Self {
-                view: Rc::new(view),
+                view: Rc::new(view.ok()?),
                 _context: context,
                 status,
+                result,
                 visible: Default::default(),
                 bounds: Default::default(),
+                started: Cell::new(std::time::Instant::now()),
             })
         }
+        pub fn take_grant(&self) -> Option<String> {
+            self.result.borrow_mut().take()
+        }
         pub fn status(&self) -> Status {
+            if self.status.get() == Status::Loading && self.started.get().elapsed().as_secs() > 30 {
+                return Status::Failed;
+            }
             self.status.get()
         }
         pub fn reload(&self) {
+            self.started.set(std::time::Instant::now());
             self.status.set(Status::Loading);
             if self.view.reload().is_err() {
                 self.status.set(Status::Failed);
@@ -187,23 +264,25 @@ mod platform {
     }
 
     #[test]
-    fn only_official_top_level_destinations() {
-        assert!(allowed(SIGN_IN));
-        assert!(allowed("https://idmsa.apple.com/appleauth/auth/signin"));
-        assert!(!allowed("https://music.apple.com/us/new"));
-        assert!(!allowed("https://music.apple.com/login?next=other"));
-        assert!(!allowed("https://music.apple.com/us/album/title/1?i=2"));
-        for value in [
-            "http://music.apple.com",
-            "https://music.apple.com.evil.invalid",
-            "https://other@music.apple.com",
-            "https://music.apple.com:8443",
-            "file:///tmp/a",
-            "data:text/plain,hi",
-            "itms://music.apple.com",
+    fn login_isolated_from_general_browsing() {
+        assert!(popup_allowed("https://authorize.music.apple.com/"));
+        for url in [
+            "http://authorize.music.apple.com/",
+            "https://other@idmsa.apple.com/",
+            "https://music.apple.com/us/new",
+            "https://authorize.music.apple.com.other.invalid",
+            "file:///tmp/login",
         ] {
-            assert!(!allowed(value), "{value}");
+            assert!(!popup_allowed(url));
         }
+        assert_eq!(
+            resource(&"evlogin://localhost/index.html".parse().unwrap(), "").status(),
+            200
+        );
+        assert_eq!(
+            resource(&"evlogin://other/index.html".parse().unwrap(), "").status(),
+            404
+        );
     }
 }
 
@@ -212,7 +291,10 @@ mod platform {
     use super::*;
     pub struct SignIn;
     impl SignIn {
-        pub fn open(_: &Window, _: &Path, _: bool) -> Option<Self> {
+        pub fn open(_: &Window, _: &Path, _: Option<String>) -> Option<Self> {
+            None
+        }
+        pub fn take_grant(&self) -> Option<String> {
             None
         }
         pub fn status(&self) -> Status {

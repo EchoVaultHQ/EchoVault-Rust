@@ -1,4 +1,5 @@
 //! Signed-out discovery. Public charts do not create a subscriber session.
+mod account;
 use super::*;
 use echovault_apple_music::charts::{Chart, Client, Failure, Item, Kind, Market};
 use echovault_storage::catalog::CatalogSong;
@@ -12,6 +13,8 @@ enum CatalogAction {
 
 #[derive(Default)]
 pub struct Discovery {
+    library: account::Library,
+    probe: bool,
     web: Option<apple_web::SignIn>,
     saved: bool,
     status: Option<apple_web::Status>,
@@ -28,6 +31,7 @@ pub struct Discovery {
 impl Discovery {
     pub fn show_saved(&mut self) {
         self.saved = true;
+        self.library.shown = false;
     }
 }
 fn artwork(client: &Client, item: &Item) -> Option<Arc<RenderImage>> {
@@ -154,38 +158,20 @@ impl Shell {
             )
         }
     }
-    fn sign_in(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let profile = self.player.index_path();
-        self.apple.web = profile
+    pub fn probe_apple_sdk(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        assert!(self.player.fixture);
+        self.apple.web = self
+            .player
+            .index_path()
             .parent()
-            .and_then(|root| apple_web::SignIn::open(w, root, self.player.fixture));
+            .and_then(|root| apple_web::SignIn::open(w, root, None));
         if self.apple.web.is_none() {
-            self.player.error = Some(
-                self.tr(
-                    "Apple sign-in requires Microsoft WebView2.",
-                    "Apple サインインには Microsoft WebView2 が必要です。",
-                )
-                .into(),
-            );
+            eprintln!("MusicKit adapter or WebView2 unavailable");
+            cx.quit();
+            return;
         }
-        self.apple.status = None;
+        self.apple.probe = true;
         cx.notify();
-    }
-    pub fn sign_in_button(&self, cx: &mut Context<Self>) -> Div {
-        if !cfg!(windows) {
-            return self.note(self.tr("Sign-in unavailable", "サインインできません"));
-        }
-        row().child(
-            row()
-                .id("apple-signin")
-                .cursor_pointer()
-                .px_3()
-                .py_2()
-                .rounded_full()
-                .bg(self.color(2))
-                .child(self.tr("Apple sign-in", "Apple サインイン"))
-                .on_click(cx.listener(|s, _, w, cx| s.sign_in(w, cx))),
-        )
     }
     fn apple_overlay(&self) -> bool {
         self.menu.is_some()
@@ -208,7 +194,27 @@ impl Shell {
         }
     }
     pub fn apple_tick(&mut self, cx: &mut Context<Self>) {
+        if let Some(grant) = self.apple.web.as_ref().and_then(|w| w.take_grant()) {
+            self.accept_grant(grant, cx);
+            return;
+        }
         let status = self.apple.web.as_ref().map(|w| w.status());
+        if self.apple.probe {
+            match status {
+                Some(apple_web::Status::Checked) => {
+                    super::SDK_READY.store(true, std::sync::atomic::Ordering::Relaxed);
+                    println!(
+                        "PASS MusicKit SDK loaded by Rust WASM in WebView2 without credentials"
+                    );
+                    cx.quit();
+                }
+                Some(apple_web::Status::Failed | apple_web::Status::Blocked) => {
+                    eprintln!("FAIL MusicKit adapter failed to initialize");
+                    cx.quit();
+                }
+                _ => {}
+            }
+        }
         if self.apple.status != status {
             self.apple.status = status;
             cx.notify();
@@ -220,8 +226,13 @@ impl Shell {
         let label = match web.status() {
             Status::Loading => self.tr("Loading Apple Music…", "Apple Music を読み込み中…"),
             Status::Ready => self.tr(
-                "Apple sign-in only · EchoVault cannot link a MusicKit account yet.",
-                "Apple サインインのみ · MusicKit アカウントの連携は未対応です。",
+                "Apple Music · Authorize library access",
+                "Apple Music · ライブラリへのアクセスを許可",
+            ),
+            Status::Checked => "MusicKit SDK ready",
+            Status::Denied => self.tr(
+                "Authorization canceled or denied.",
+                "認証がキャンセルまたは拒否されました。",
             ),
             Status::Blocked => self.tr(
                 "Sign-in ended or redirected. EchoVault is still disconnected.",
@@ -458,14 +469,16 @@ impl Shell {
     }
     fn apple_nav(&self, cx: &mut Context<Self>) -> Div {
         let mut tabs = row().gap_2().flex_wrap();
-        for (id, saved, label) in [
-            ("charts", false, self.tr("Charts", "チャート")),
-            (
-                "saved",
-                true,
-                self.tr("Saved in EchoVault", "EchoVault に保存"),
-            ),
+        for (id, label) in [
+            ("charts", self.tr("Charts", "チャート")),
+            ("cloud", self.tr("Library", "ライブラリ")),
+            ("saved", self.tr("Saved in EchoVault", "EchoVault に保存")),
         ] {
+            let selected = match id {
+                "cloud" => self.apple.library.shown,
+                "saved" => self.apple.saved,
+                _ => !self.apple.library.shown && !self.apple.saved,
+            };
             tabs = tabs.child(
                 row()
                     .id(id)
@@ -474,13 +487,12 @@ impl Shell {
                     .py_2()
                     .rounded_full()
                     .bg(self.color(2))
-                    .when(self.apple.saved == saved, |d| {
-                        d.bg(self.color(4)).text_color(self.color(0))
-                    })
+                    .when(selected, |d| d.bg(self.color(4)).text_color(self.color(0)))
                     .child(label)
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.apple.saved = saved;
-                        if !saved && s.apple.generation == 0 {
+                        s.apple.library.shown = id == "cloud";
+                        s.apple.saved = id == "saved";
+                        if id == "charts" && s.apple.generation == 0 {
                             s.load_chart(cx);
                         }
                         cx.notify();
@@ -491,14 +503,17 @@ impl Shell {
     }
     pub fn apple_page(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let state = &self.apple;
+        if state.library.shown {
+            return self.account_page(cx);
+        }
         if state.saved {
             return col()
                 .gap_4()
                 .child(self.heading("Apple Music", 40.))
                 .child(self.apple_nav(cx))
                 .child(self.note(self.tr(
-                    "Saved on this device. Apple library sync and playback are unavailable.",
-                    "この端末に保存されます。Apple ライブラリの同期と再生は未対応です。",
+                    "Saved on this device. Open Library for your Apple Music account.",
+                    "この端末に保存されます。Apple Music の曲はライブラリで確認できます。",
                 )))
                 .child(self.saved_apple_rows("", cx).unwrap_or_else(|| {
                     self.note(self.tr(
@@ -591,7 +606,10 @@ impl Shell {
                     ),
             )
             .child(self.apple_nav(cx))
-            .child(self.note(self.tr("Save and queue songs locally. MusicKit authorization and playback are unavailable.","曲をローカルに保存し、キューに追加できます。MusicKit 認証と再生は未対応です。")));
+            .child(self.note(self.tr(
+                "Save and queue songs locally. Protected playback is unavailable.",
+                "曲をローカルに保存し、キューに追加できます。保護された音源の再生は未対応です。",
+            )));
         if let Some(error) = &state.failure {
             let message = match error {
                 Failure::RateLimited => self.tr(

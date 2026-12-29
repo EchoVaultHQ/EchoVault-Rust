@@ -978,6 +978,8 @@ impl Render for Shell {
         .child(self.player_bar(width, cx))
     }
 }
+static SDK_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn main() -> echovault_storage::Result<()> {
     let start = std::time::Instant::now();
     if std::env::args().any(|s| s == "--probe-offline") {
@@ -1006,7 +1008,8 @@ fn main() -> echovault_storage::Result<()> {
         println!("PASS offline engine, storage, migration and rollback");
         return Ok(());
     }
-    let inspect = std::env::args().any(|s| s == "--apple-inspect");
+    let probe_sdk = std::env::args().any(|s| s == "--apple-auth-check");
+    let inspect = probe_sdk || std::env::args().any(|s| s == "--apple-inspect");
     let fixture = inspect || std::env::args().any(|s| s == "--fixture");
     let folder = std::env::args_os()
         .skip_while(|s| s != "--folder")
@@ -1052,7 +1055,11 @@ fn main() -> echovault_storage::Result<()> {
                 cx.new(move |cx| {
                     if inspect {
                         window.activate_window();
-                        cx.on_next_frame(window, |s: &mut Shell, w, cx| {
+                        cx.on_next_frame(window, move |s: &mut Shell, w, cx| {
+                            if probe_sdk {
+                                s.probe_apple_sdk(w, cx);
+                                return;
+                            }
                             s.load_chart(cx);
                             apple::inspect(0, w, cx);
                         });
@@ -1183,6 +1190,9 @@ fn main() -> echovault_storage::Result<()> {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+    if probe_sdk && !SDK_READY.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("MusicKit startup check failed".into());
+    }
     Ok(())
 }
 
