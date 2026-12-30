@@ -2,7 +2,16 @@
 
 Windows x64 development build only. Retain 2.x. Do not publish, migrate a live profile, replace the installed player or change updater channels. The numbered assessment reached P16 with open work. The product has not met the 3.0 requirements.
 
-## Current Windows x64 test package · 2026-12-30
+## Current Windows x64 test package · Private sign-in · 2026-12-30
+
+Local unsigned build from “Open Apple Music sign-in directly in a private WebView2 panel” after b2ff20c. [P05 scope and limits](P05-apple.md) and [testing instructions](../../README.md#connecting-your-account). Extract the entire ZIP before launching echovault.exe. No installer or remote publication.
+
+- Local archive `target/EchoVault-3-windows-x64-f630855f5388.zip`, 14,225,256 bytes. SHA-256 `d6765a324417893325087072e170154040092b71fd3a52a0adb8ee703a42f19d`. Executable SHA-256 `f630855f5388e61a019552e1ab4f90c5d150fd6f77253f84fd4d1c9ce53eacb6`. Verified all four hashes from SHA256SUMS and compared all five archive entries against the packaged files.
+- With the Windows environment and ECHOVAULT_WASM_BINDGEN from the preceding package, formatting and strict Clippy passed for the workspace and sign-in adapter. `cargo test --workspace --all-features --frozen` passed 96 with 7 ignored. `cargo build --frozen --release -p echovault-desktop --features desktop` and `cargo run --frozen -p echovault-engine --example package` passed the release build and offline engine/storage probe. See target/parity-direct-fit.log.
+- Packaged `--apple-login-check` exercised Apple navigation, Back, resume and close without granting access. `--apple-auth-check` independently checked the optional MusicKit SDK. `--fixture --verify` passed GPUI checks at scale 1.5. See target/parity-direct-final.log.
+- The first build 90d9d4ea6dd4 required scrolling to reach Continue. In the final build a centered WebView2 viewport fits the whole signed-out Apple form at the default size. Visually verified in `--apple-login-preview` and left open for the listener. No credentials entered. Two-factor authentication and successful account access are untested. This web view cannot supply native library authorization or audio.
+
+## Previous Windows x64 test package · 2026-12-30
 
 Source `9ff8109`. Unsigned optimized Windows build for local evaluation. No installer or binary publication. [Apple status](P05-apple.md) and [build environment](../../README.md#building-the-optional-windows-authorization-adapter).
 

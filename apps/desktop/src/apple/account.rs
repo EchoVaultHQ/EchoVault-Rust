@@ -26,6 +26,7 @@ enum Issue {
     Storage,
     Preview,
     Runtime,
+    WebView,
     Remember,
 }
 
@@ -102,6 +103,7 @@ impl Library {
 impl Shell {
     fn disconnect(&mut self, cx: &mut Context<Self>) {
         self.apple.web = None;
+        self.apple.parked = None;
         self.apple.library.reset();
         if !self.player.fixture {
             self.apple.library.error = remember(None).err();
@@ -109,7 +111,22 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn start_account(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_web_login(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.apple.library.shown = true;
+        self.apple.saved = false;
+        self.apple.status = None;
+        self.apple.library.error = None;
+        self.apple.web = self.apple.parked.take().or_else(|| {
+            let path = self.player.index_path();
+            apple_web::SignIn::web_login(w, path.parent()?)
+        });
+        if self.apple.web.is_none() {
+            self.apple.library.error = Some(Issue::WebView);
+        }
+        cx.notify();
+    }
+
+    fn start_account(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.apple.library.shown = true;
         self.apple.saved = false;
         let start = || -> Result<(String, Option<String>), Issue> {
@@ -241,6 +258,8 @@ impl Shell {
             self.tr("Sign out", "サインアウト")
         } else if pending {
             self.tr("Cancel", "キャンセル")
+        } else if self.apple.parked.is_some() {
+            self.tr("Resume sign-in", "サインインに戻る")
         } else {
             self.tr("Sign in", "サインイン")
         };
@@ -260,7 +279,7 @@ impl Shell {
                     } else if connected {
                         s.disconnect(cx);
                     } else {
-                        s.start_account(w, cx);
+                        s.start_web_login(w, cx);
                     }
                 })),
         )
@@ -272,32 +291,73 @@ impl Shell {
             .gap_4()
             .child(self.heading("Apple Music", 40.))
             .child(self.apple_nav(cx));
+        if self.apple.parked.is_some() {
+            page = page.child(
+                row()
+                    .items_center()
+                    .gap_3()
+                    .child(self.note(self.tr(
+                        "Private Apple web session open",
+                        "Apple のプライベートセッションを開いています",
+                    )))
+                    .child(
+                        row()
+                            .id("end-apple-session")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_2()
+                            .rounded_full()
+                            .bg(self.color(2))
+                            .child(self.tr("Close web session", "セッションを閉じる"))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.apple.parked = None;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        if state.session.is_none() && state.job.is_none() {
+            page = page.child(self.note(self.tr(
+                "Web sign-in stays with Apple. Native library access needs separate MusicKit authorization.",
+                "Web サインインとは別にライブラリへのアクセスには MusicKit 認証が必要です。"
+            )));
+            if !self.player.fixture {
+                page = page.child(
+                    row().child(
+                        row()
+                            .id("apple-library-connect")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_2()
+                            .rounded_full()
+                            .bg(self.color(2))
+                            .child(self.tr("Connect library", "ライブラリに接続"))
+                            .on_click(cx.listener(|s, _, w, cx| s.start_account(w, cx))),
+                    ),
+                );
+            }
+        }
         if let Some(error) = state.error {
             let text=match error{
-                Issue::Developer=>self.tr("MusicKit setup needed. Add a valid developer token to EchoVault.MusicKit.Developer in Windows Credential Manager, then sign in again.","Windows 資格情報マネージャーの EchoVault.MusicKit.Developer に有効な開発者トークンを追加してください。"),
+                Issue::Developer=>self.tr("EchoVault needs app authorization from Apple to read your library. Web sign-in alone cannot connect it.","ライブラリの読み込みにはアプリの認証が必要です。Web サインインのみでは接続できません。"),
                 Issue::Login=>self.tr("Apple declined access. Check your subscription and sign in again.","アクセスが拒否されました。契約を確認して再度サインインしてください。"),
                 Issue::Offline=>self.tr("Apple Music is offline. Try again shortly.","Apple Music に接続できません。"),
                 Issue::Limit=>self.tr("Apple Music is rate limiting requests. Try again later.","時間をおいてから再試行してください。"),
                 Issue::Storage=>self.tr("Windows Credential Manager was unavailable. Check the EchoVault.MusicKit.User entry before reconnecting.","Windows 資格情報マネージャーを確認してください。"),
                 Issue::Remember=>self.tr("This session could not be saved. Sign in again after closing the app.","セッションを保存できませんでした。"),
                 Issue::Preview=>self.tr("This disposable preview does not use saved credentials. Launch EchoVault normally to connect.","プレビューでは資格情報を使用しません。通常起動してください。"),
+                Issue::WebView=>self.tr("Apple sign-in requires Microsoft Edge WebView2 on Windows.","Apple サインインには Windows の WebView2 が必要です。"),
                 Issue::Runtime=>self.tr("This build requires the Windows MusicKit adapter and WebView2.","Windows MusicKit アダプターと WebView2 が必要です。"),
                 Issue::Service=>self.tr("Could not load this library. Try again.","ライブラリを読み込めません。"),
             };
             page = page.child(div().text_color(self.color(5)).child(text));
         }
         let Some(session) = &state.session else {
-            if state.error.is_some() {
+            if state.error.is_some() || state.job.is_none() {
                 return page;
             }
-            return page.child(self.note(if state.job.is_some() {
-                self.tr("Verifying access with Apple…", "アクセスを確認中…")
-            } else {
-                self.tr(
-                    "Sign in to load your songs, albums, artists and playlists.",
-                    "サインインしてライブラリを読み込みます。",
-                )
-            }));
+            return page
+                .child(self.note(self.tr("Verifying access with Apple…", "アクセスを確認中…")));
         };
         let mut bar = row().flex_wrap().gap_2();
         for (id, title, section) in [

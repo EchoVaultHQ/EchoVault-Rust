@@ -15,7 +15,9 @@ enum CatalogAction {
 pub struct Discovery {
     library: account::Library,
     probe: bool,
+    resumed: bool,
     web: Option<apple_web::SignIn>,
+    parked: Option<apple_web::SignIn>,
     saved: bool,
     status: Option<apple_web::Status>,
     viewport: u32,
@@ -173,6 +175,24 @@ impl Shell {
         self.apple.probe = true;
         cx.notify();
     }
+    pub fn preview_login(&mut self, check: bool, w: &mut Window, cx: &mut Context<Self>) {
+        assert!(self.player.fixture);
+        self.apple.probe = check;
+        self.start_web_login(w, cx);
+        if check && self.apple.web.is_none() {
+            eprintln!("WebView2 unavailable");
+            cx.quit();
+        }
+    }
+    fn leave_sign_in(&mut self) {
+        if let Some(web) = self.apple.web.take() {
+            web.hide();
+            if web.direct {
+                self.apple.parked = Some(web);
+            }
+        }
+        self.apple.status = None;
+    }
     fn apple_overlay(&self) -> bool {
         self.menu.is_some()
             || self.tour.is_some()
@@ -186,14 +206,13 @@ impl Shell {
         self.apple.viewport = width as u32;
         if let Some(web) = &self.apple.web {
             if self.page != Page::Apple || self.mini {
-                web.hide();
-                self.apple.web = None;
+                self.leave_sign_in();
             } else if self.apple_overlay() {
                 web.hide();
             }
         }
     }
-    pub fn apple_tick(&mut self, cx: &mut Context<Self>) {
+    pub fn apple_tick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(grant) = self.apple.web.as_ref().and_then(|w| w.take_grant()) {
             self.accept_grant(grant, cx);
             return;
@@ -201,19 +220,54 @@ impl Shell {
         let status = self.apple.web.as_ref().map(|w| w.status());
         if self.apple.probe {
             match status {
+                Some(apple_web::Status::WebReady) if !self.apple.resumed => {
+                    self.leave_sign_in();
+                    cx.notify();
+                    return;
+                }
+                None if self.apple.parked.is_some() => {
+                    self.apple.resumed = true;
+                    self.start_web_login(w, cx);
+                    return;
+                }
+                Some(apple_web::Status::WebReady) => {
+                    self.leave_sign_in();
+                    if self
+                        .apple
+                        .parked
+                        .as_ref()
+                        .is_some_and(|web| web.direct && web.take_grant().is_none())
+                    {
+                        self.apple.parked = None;
+                        super::SIGN_IN_CHECK_PASSED
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        println!(
+                            "PASS Apple login navigation, Back, resume and close in private WebView2. No native grant."
+                        );
+                    }
+                    cx.quit();
+                }
                 Some(apple_web::Status::Checked) => {
-                    super::SDK_READY.store(true, std::sync::atomic::Ordering::Relaxed);
+                    super::SIGN_IN_CHECK_PASSED.store(true, std::sync::atomic::Ordering::Relaxed);
                     println!(
                         "PASS MusicKit SDK loaded by Rust WASM in WebView2 without credentials"
                     );
                     cx.quit();
                 }
-                Some(apple_web::Status::Failed | apple_web::Status::Blocked) => {
-                    eprintln!("FAIL MusicKit adapter failed to initialize");
+                None | Some(apple_web::Status::Failed | apple_web::Status::Blocked) => {
+                    eprintln!("FAIL Apple sign-in page unavailable or navigation blocked");
                     cx.quit();
                 }
                 _ => {}
             }
+        }
+        if self.apple.web.as_ref().is_some_and(|web| web.direct)
+            && matches!(
+                status,
+                Some(apple_web::Status::Blocked | apple_web::Status::Failed)
+            )
+        {
+            self.apple.web.as_ref().unwrap().hide();
         }
         if self.apple.status != status {
             self.apple.status = status;
@@ -223,8 +277,13 @@ impl Shell {
     pub fn apple_child(&self, cx: &mut Context<Self>) -> Option<Div> {
         use apple_web::Status;
         let web = self.apple.web.as_ref()?;
-        let label = match web.status() {
+        let status = web.status();
+        let label = match status {
             Status::Loading => self.tr("Loading Apple Music…", "Apple Music を読み込み中…"),
+            Status::WebReady => self.tr(
+                "Apple Music · Private web sign-in only",
+                "Apple Music · プライベート Web サインイン",
+            ),
             Status::Ready => self.tr(
                 "Apple Music · Authorize library access",
                 "Apple Music · ライブラリへのアクセスを許可",
@@ -261,7 +320,7 @@ impl Shell {
                 button("close-apple")
                     .child(self.tr("‹  Back", "‹  戻る"))
                     .on_click(cx.listener(|s, _, w, cx| {
-                        s.apple.web = None;
+                        s.leave_sign_in();
                         s.focus.focus(w, cx);
 
                         cx.notify();
@@ -285,12 +344,26 @@ impl Shell {
                         cx.notify();
                     })),
             );
-        Some(
-            col()
-                .size_full()
-                .child(header)
-                .when(!self.apple_overlay(), |c| c.child(web.surface())),
-        )
+        let header = header.when(web.direct, |header| {
+            header.child(
+                button("close-web-session")
+                    .child(self.tr("Close session", "セッションを閉じる"))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.leave_sign_in();
+                        s.apple.parked = None;
+                        s.focus.focus(w, cx);
+                        cx.notify();
+                    })),
+            )
+        });
+        let page = col().size_full().child(header);
+        if web.direct && matches!(status, Status::Blocked | Status::Failed) {
+            return Some(page.child(div().p_6().child(self.note(self.tr(
+                "Use Back to return to EchoVault, or Reload to open Apple sign-in again. Library access is separate.",
+                "戻ると EchoVault に戻ります。再読み込みでサインイン画面を開きます。ライブラリは別途認証が必要です。"
+            )))));
+        }
+        Some(page.when(!self.apple_overlay(), |c| c.child(web.surface())))
     }
     fn catalog_action(
         &mut self,

@@ -8,12 +8,15 @@ Choose Apple Music in the sidebar, then Browse public charts. Songs can be saved
 
 ### Connecting your account
 
-Windows builds with the sign-in adapter use a private WebView2 window for MusicKit authorization. Library browsing and queue actions run in the native Rust UI. Public charts work without an account. The adapter has passed an SDK startup check only. Account consent and personal library reads still require live testing. Protected playback and lossless audio remain unavailable.
+For direct sign-in on Windows, choose **Apple Music → Sign in**. This opens [Apple Music login](https://music.apple.com/login) in a private WebView2 child. No developer token or Credential Manager setup is needed for this action. Enter account details only on Apple's own page. **Back** hides the session. **Resume sign-in** restores it. **Close session** or **Close web session** discards the private view. Quitting the app also ends that view.
 
-1. Have the app developer provision a valid [MusicKit developer token](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens) for EchoVault. Keep the signing key outside the app. A personal subscription alone cannot supply this token.
-2. For the Windows test build, open Credential Manager → Windows Credentials → Add a generic credential. Use `EchoVault.MusicKit.Developer` for the address, `developer` for the username and the signed developer JWT as the password. Never use your Apple password, web cookies or signing key here. Replace the JWT on expiry. Do not send it in chat or commit it.
-3. Launch the packaged `echovault.exe` normally. Select **Apple Music → Sign in → Continue with Apple Music**. Complete authorization directly with Apple. EchoVault verifies the storefront before saving the Music User Token in `EchoVault.MusicKit.User`. Select **Library** to browse songs, albums, artists or playlists. Pages are loaded on demand. Only explicit saves and queue selections can retain catalog metadata locally.
-4. **Sign out** clears the active library and removes the stored user grant. It leaves the app credential, saved catalog references and queue intact. If the credential store is unavailable, check the user entry manually. Fixture runs never use those credentials.
+Use `echovault.exe --apple-login-preview` to open the sign-in screen with a disposable local library, or `--apple-login-check` for the signed-out navigation check. This check never enters credentials. The Apple session stays in WebView2. EchoVault cannot verify the user's identity or load a native personal library from that session. Site navigation beyond sign-in is restricted. Apple account completion, 2FA and post-login redirects still need live testing. Protected playback and lossless audio remain unavailable.
+
+### Separate native library authorization
+
+**Connect library** in the normal app uses MusicKit authorization independently of the web session. This option requires the app owner to provision EchoVault for the [Apple Music API](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens). The local test mechanism reads a signed app JWT from the Windows generic credential `EchoVault.MusicKit.Developer` with username `developer`. Never store signing keys, Apple passwords or website cookies there. Native consent and reads have not been verified with a real account. The disposable preview skips this separate connection entirely.
+
+Once authorized, the adapter verifies the storefront before saving the user grant in `EchoVault.MusicKit.User`. Songs, albums, artists and playlists load on demand. **Sign out** clears the native session and attempts to remove its user grant. Explicit saves and queue metadata stay on this device.
 
 ### Building the optional Windows authorization adapter
 

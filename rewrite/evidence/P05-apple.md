@@ -1,6 +1,14 @@
 # P05 Apple adapter
 
-## Current status · Windows account adapter · 2026-12-30
+## Current status · Direct Apple web sign-in · 2026-12-30
+
+[Windows package](P16-readiness.md) · [Listener instructions](../../README.md#connecting-your-account). **Sign in** now opens the same [Apple Music login](https://music.apple.com/login) entry used by the [pinned original](https://github.com/EchoVaultHQ/EchoVault/blob/a2beea9a243f8e840fed724469a6681c7b827156/src/backend/main/appleSignIn.js). This path requires no developer JWT, SDK configuration or OS credential reads. The previous route is separate under **Connect library** in the normal profile.
+
+- `apps/desktop/src/apple_web.rs` uses a dedicated InPrivate WebView2 child. It allows Apple sign-in routes, including regional login redirects, and blocks downloads, popups and general browsing. There is no IPC handler, injected application script or session credential readback on the Apple page. The regional redirect check corrects an earlier allowlist that accepted only /login. The private child is retained in memory while hidden and dropped on Close session or exit. Closing does not revoke an Apple account grant.
+- `apps/desktop/src/apple.rs`, `apple/account.rs`, `settings.rs` and `main.rs` implement Back, Resume sign-in, Reload, Close session and a separate native authorization state. A completed navigation cannot mark the native account as connected. Use `--apple-login-preview` for the disposable listener test. `--apple-login-check` checks page navigation and controls without any account. `--apple-auth-check` checks only the independent MusicKit adapter.
+- **Scope still open** — The web session stays with Apple. The original and Sonora's use of web credentials in a native HTTP client was not replicated. Web sign-in does not yield native library data or playback in this build. No authenticated account, two-factor prompt, subscription, stream, web session restoration across restarts or codec was tested. A user can now try the Apple form personally. On resume obtain only a description of the result, never credentials or session data. A supported bridge to the native library still needs app authorization. Keep protected transport and lossless blocked.
+
+## Previous Windows account adapter · 2026-12-30
 
 Source `9ff8109`. [Windows test build and results](P16-readiness.md) · [Setup](../../README.md#connecting-your-account). This supersedes the earlier access notes. SDK initialization verified. Apple authorization, account reads and protected playback have **not** passed a live test.
 

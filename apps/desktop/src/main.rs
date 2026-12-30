@@ -978,7 +978,8 @@ impl Render for Shell {
         .child(self.player_bar(width, cx))
     }
 }
-static SDK_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SIGN_IN_CHECK_PASSED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 fn main() -> echovault_storage::Result<()> {
     let start = std::time::Instant::now();
@@ -1009,18 +1010,33 @@ fn main() -> echovault_storage::Result<()> {
         return Ok(());
     }
     let probe_sdk = std::env::args().any(|s| s == "--apple-auth-check");
-    let inspect = probe_sdk || std::env::args().any(|s| s == "--apple-inspect");
+    let check_login = std::env::args().any(|s| s == "--apple-login-check");
+    let preview_login = check_login || std::env::args().any(|s| s == "--apple-login-preview");
+    let inspect = probe_sdk || preview_login || std::env::args().any(|s| s == "--apple-inspect");
+    if probe_sdk && preview_login {
+        return Err("Choose only one Apple sign-in check".into());
+    }
     let fixture = inspect || std::env::args().any(|s| s == "--fixture");
     let folder = std::env::args_os()
         .skip_while(|s| s != "--folder")
         .nth(1)
         .map(Into::into);
     let dir = ipc::directory(fixture)?;
+    let dir = if check_login || probe_sdk {
+        dir.join("sign-in-check")
+    } else if preview_login {
+        dir.join("sign-in-preview")
+    } else {
+        dir
+    };
     if let Some(name) = std::env::args().skip_while(|s| s != "--control").nth(1) {
         println!("{}", ipc::send(&dir, ipc::Control::parse(&name)?)?);
         return Ok(());
     }
     let Some(owner) = ipc::Owner::claim(&dir)? else {
+        if check_login || probe_sdk {
+            return Err("Another sign-in check is running".into());
+        }
         ipc::send(&dir, ipc::Control::Show)?;
         return Ok(());
     };
@@ -1045,7 +1061,9 @@ fn main() -> echovault_storage::Result<()> {
                 ..Default::default()
             },
             move |window, cx| {
-                window.set_window_title(if inspect {
+                window.set_window_title(if preview_login {
+                    "EchoVault · Apple Music · Private sign-in"
+                } else if inspect {
                     "EchoVault · Apple Music · Native preview"
                 } else if fixture {
                     "EchoVault · Fixture"
@@ -1056,6 +1074,10 @@ fn main() -> echovault_storage::Result<()> {
                     if inspect {
                         window.activate_window();
                         cx.on_next_frame(window, move |s: &mut Shell, w, cx| {
+                            if preview_login {
+                                s.preview_login(check_login, w, cx);
+                                return;
+                            }
                             if probe_sdk {
                                 s.probe_apple_sdk(w, cx);
                                 return;
@@ -1096,7 +1118,7 @@ fn main() -> echovault_storage::Result<()> {
                                         shell.start_lookup(cx);
                                     }
                                     platform.poll(shell, w);
-                                    shell.apple_tick(cx);
+                                    shell.apple_tick(w, cx);
                                     if let Some(test) = &mut soak {
                                         test.tick(shell, w);
                                     }
@@ -1190,8 +1212,10 @@ fn main() -> echovault_storage::Result<()> {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
-    if probe_sdk && !SDK_READY.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err("MusicKit startup check failed".into());
+    if (probe_sdk || check_login)
+        && !SIGN_IN_CHECK_PASSED.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return Err("Apple sign-in startup check failed".into());
     }
     Ok(())
 }

@@ -1,8 +1,8 @@
 # EchoVault Rust | Resume here
 
-**Current step** — Paused at the requested P05/P16 test handoff. Rust sign-in and native library code in 9ff8109. Unsigned optimized target/EchoVault-3-windows-x64-8e048c02e093.zip verified. Public chart preview opened. Personal account access and playback unverified.
+**Current step** — P05 partial, P16 local test handoff. See commit “Open Apple Music sign-in directly in a private WebView2 panel” after b2ff20c. The optimized Windows build in target/EchoVault-3-windows-x64-f630855f5388.zip opens Apple's own sign-in form without a token prompt. Signed-out UI verified. The web session does not connect the native library or provide playback.
 
-**Next action** — On resume reconcile main with the rewrite origin. Follow [setup](../README.md#connecting-your-account) and [P05](evidence/P05-apple.md) for a user-authorized live account check. Needs an EchoVault developer JWT. Launch normally for account access. Protected playback still requires a supported renderer.
+**Next action** — Await the listener's manual test in the running private preview. Record only success or the visible error category after sign-in, never account information. Review [P05](evidence/P05-apple.md) before continuing. A supported native library connection still needs app authorization. No further pushes authorized.
 
 ## Repository boundaries
 
@@ -28,7 +28,7 @@
 | P02 | Partial | [Windows evidence](evidence/P02-gpui.md). Windows image release requests verified. Linux and matched UI/performance still open. |
 | P03 | Verified for simulations | [Playback contract](evidence/P03-playback.md). Windows suite 19/19 plus native GPUI simulation. |
 | P04 | Windows verified | [Engine evidence](evidence/P04-engine.md). 28 workspace and 3 native tests passed. Linux untested. |
-| P05 | Blocked | [Native library and MusicKit adapter](evidence/P05-apple.md). WebView2 SDK startup verified. Account consent and on-demand reads require live testing. Cloud sync, protected playback, lossless and Linux remain open. |
+| P05 | Partial | [Private Apple web sign-in](evidence/P05-apple.md). Direct login form, Back, resume, close and separate SDK startup verified. Account completion, native library sync, protected playback, lossless and Linux remain open. |
 | P06 | Core verified | 15 core tests, shared full/mini snapshot API, simulated GPUI consumer, paused recovery and scrobble guard. Final UI and live reporting untested. |
 | P07 | Partial | [Audio evidence](evidence/P07-audio.md). Windows engine transition passed. Hardware and native Apple gates open. |
 | P08 | Windows fixtures passed | Six tests, including WAL, child exit, rollback, disk preflight and export-preferences stdin. Memory backup scales with DB size. Pending jobs excluded. Disposable browser JSON and SQLite reopen tested, full 2.x app launch untested. |
@@ -39,7 +39,7 @@
 | P13 | Partial | Foreground Windows scale 1.5, tray and media attached. CLI playing → paused → playing. No leftover child. OS buttons, hotplug/sleep, hidden startup, update checks, Linux MPRIS and tray remain open. |
 | P14 | Local Windows candidate | Latest optimized package target/EchoVault-3-windows-x64-69a8d398b08b supersedes 900a54ab97a9. Offline, GUI, truncated-engine rejection and disposable rollback passed. Clean install, actual updater, license clearance, Linux and CI unverified. |
 | P15 | Partial | [Measurement and recovery](evidence/P15-regression.md). 69 offline and six native tests passed. 630s generated run, idle CPU 2.17% main process, no release soak. Profile persistence and substring search now wired. |
-| P16 | Release blocked | [Windows x64 test package](evidence/P16-readiness.md). Source 9ff8109. Formatting, strict Clippy, 94 default tests and public feed test passed. Six opt-in tests not rerun. ZIP verified, packaged GPUI and SDK checks passed. Logs target/parity-mk-*.log. |
+| P16 | Release blocked | [Windows x64 test package](evidence/P16-readiness.md). Build f630855f5388. Formatting, strict Clippy and 96 tests passed. Seven opt-in tests skipped. Verified ZIP and packaged GPUI, login and SDK checks. Logs target/parity-direct-*.log. |
 
 **Open release requirement** — Full native Apple Music lossless subscription playback on Windows x64 and Linux x64 without WSL or the official app is unverified. Catalog access, synthetic tests and AAC playback cannot close this gate. Track each platform separately.
 
