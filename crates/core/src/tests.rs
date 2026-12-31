@@ -7,6 +7,39 @@ use echovault_providers::{
 };
 type Fixture = Player<FakeClock, FakeTransport, FakeTransport>;
 
+#[test]
+fn youtube_handover_is_independent_of_apple_and_ignores_late_reports() {
+    let (tx, p) = setup();
+    let mut p = p.with_youtube(FakeTransport::new(Source::YouTube));
+    let mut video = entry(3);
+    video.source = SourceId::YouTube {
+        video: "fixture-001".into(),
+    };
+    run(
+        &tx,
+        &mut p,
+        [Play(entry(1)), Enqueue(video.clone()), Enqueue(entry(4))],
+    );
+    let local = playing(&tx, &mut p);
+    run(&tx, &mut p, [Report(local, Event::Ended), login()]);
+    assert!(p.local.active.is_none());
+    assert_eq!(p.state.entry, Some(video));
+    let remote = playing(&tx, &mut p);
+    run(
+        &tx,
+        &mut p,
+        [
+            Control(Pause),
+            Control(Resume),
+            Report(remote, Event::Ended),
+        ],
+    );
+    let resumed = playing(&tx, &mut p);
+    run(&tx, &mut p, [Report(resumed, Event::Ended)]);
+    assert_eq!(p.state.entry, Some(entry(4)));
+    assert!(p.local.active.is_some());
+}
+
 fn setup() -> (Port, Fixture) {
     Player::new(
         FakeClock::default(),

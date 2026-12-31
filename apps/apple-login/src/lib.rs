@@ -3,6 +3,7 @@ use js_sys::{Function, Object, Promise, Reflect};
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::Element;
+mod youtube;
 
 fn property(owner: &JsValue, key: &str) -> Result<JsValue, JsValue> {
     Reflect::get(owner, &key.into())
@@ -69,6 +70,14 @@ async fn prepare(document: web_sys::Document, button: Element) -> Result<(), JsV
 
 #[wasm_bindgen(start)]
 pub fn start() {
+    if let Some(doc) = web_sys::window().and_then(|w| w.document())
+        && let Some(root) = doc.get_element_by_id("yt-host")
+    {
+        if youtube::mount(doc, root).is_err() {
+            let _ = notify("error");
+        }
+        return;
+    }
     spawn_local(async {
         if let Some(doc) = web_sys::window().and_then(|w| w.document())
             && let Some(button) = doc.get_element_by_id("authorize")

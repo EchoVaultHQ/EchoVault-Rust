@@ -2,7 +2,16 @@
 
 Windows x64 development build only. Retain 2.x. Do not publish, migrate a live profile, replace the installed player or change updater channels. The numbered assessment reached P16 with open work. The product has not met the 3.0 requirements.
 
-## Current Windows x64 test package · Private sign-in · 2026-12-30
+## Windows x64 test package with source browsing and shared queue
+
+Unsigned local archive `target/EchoVault-3-windows-x64-2b51443ae3b5.zip` contains 14,538,977 bytes. Extract all five entries together. SHA-256 for the archive is `a8924843ae0b5e43e7b6126d647f5f63ff1c3e2bb0c6b605f6ca911c0bd5261e`. The executable hash is `2b51443ae3b56e50ee8daf965718a0660d9d3d0822fc8673c622aeebff5aea88`. Checked the four file hashes against SHA256SUMS and compared all five entries in the ZIP.
+
+- Frozen workspace tests passed 109 with 10 opt-in checks. All 10 passed separately before the final YouTube paging and artist shortcut changes. Reran the two affected public metadata checks successfully afterward. Workspace formatting and strict Clippy passed. See target/queue-tests.log, target/queue-opt-in.log and target/queue-clippy.log.
+- Frozen release build with desktop features and the local wasm-bindgen override. The package example passed the offline probe. See target/queue-release.log and target/queue-package.log.
+- Packaged --fixture --verify passed desktop navigation and player checks. --youtube-sdk-check confirmed the player SDK and Rust command bridge without a video. --apple-auth-check verified SDK loading. --apple-login-check exercised signed-out navigation, Back, resume and close. The debug snapshots build additionally passed --youtube-ui-check for synthetic shelves, albums, artists, history and a shared queue with repeated entries.
+- See [source comparison](source-parity.md) for functional differences and [Apple checks](P05-apple.md) for account and playback limits. The app remains a development build.
+
+## Previous Windows x64 test package · Private sign-in · 2026-12-30
 
 Local unsigned build from “Open Apple Music sign-in directly in a private WebView2 panel” after b2ff20c. [P05 scope and limits](P05-apple.md) and [testing instructions](../../README.md#connecting-your-account). Extract the entire ZIP before launching echovault.exe. No installer or remote publication.
 

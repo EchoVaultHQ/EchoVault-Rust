@@ -48,6 +48,9 @@ impl Simulation {
         self.occurrence += 1;
         let source = match album(id).1 {
             Source::Local => SourceId::Local { content: id as u64 },
+            Source::YouTube => SourceId::YouTube {
+                video: format!("{id:011}"),
+            },
             Source::AppleMusic => SourceId::Catalog {
                 storefront: "jp".into(),
                 song: id.to_string(),

@@ -1,0 +1,15 @@
+{"fn":"importExtensions","args":[],"ok":[".mp3",".flac",".m4a",".wav",".ogg",".aac",".opus"]}
+{"fn":"isAudioFile","args":["a.mp3"],"ok":true}
+{"fn":"isAudioFile","args":["a.FLAC"],"ok":true}
+{"fn":"isAudioFile","args":["x.m4a"],"ok":true}
+{"fn":"isAudioFile","args":["a.wav"],"ok":true}
+{"fn":"isAudioFile","args":["a.ogg"],"ok":true}
+{"fn":"isAudioFile","args":["a.aac"],"ok":true}
+{"fn":"isAudioFile","args":["x.opus"],"ok":true}
+{"fn":"isAudioFile","args":["test.aiff"],"ok":false}
+{"fn":"isAudioFile","args":["f.dsf"],"ok":false}
+{"fn":"isAudioFile","args":["x.dff"],"ok":false}
+{"fn":"isAudioFile","args":["a.txt"],"ok":false}
+{"fn":"isAudioFile","args":["noext"],"ok":false}
+{"fn":"isAudioFile","args":[".mp3"],"ok":false}
+{"fn":"isAudioFile","args":["夜.OGG"],"ok":true}

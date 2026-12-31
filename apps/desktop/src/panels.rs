@@ -16,7 +16,10 @@ impl Shell {
         self.mini = !self.mini;
         if self.mini {
             self.compact.restore = Some(w.viewport_size());
-            w.resize(size(px(350.), px(160.)));
+            w.resize(size(
+                px(350.),
+                px(if self.yt_screen.active() { 364. } else { 160. }),
+            ));
         } else if let Some(original) = self.compact.restore.take() {
             w.resize(original);
         }
@@ -100,13 +103,13 @@ impl Shell {
             source => {
                 let item = self.player.catalog.get(source);
                 (
-                    item.map_or_else(|| "Apple Music".to_string(), |s| s.title.clone()),
+                    item.map_or_else(|| source.label().to_string(), |s| s.title.clone()),
                     item.map_or_else(
                         || self.tr("Unavailable", "利用できません").to_owned(),
-                        |s| format!("{} · Apple Music", s.artist),
+                        |s| format!("{} · {}", s.artist, source.label()),
                     ),
                     "—".into(),
-                    self.apple_tile(source, 40.).into_any_element(),
+                    self.catalog_tile(source, 40.).into_any_element(),
                 )
             }
         };
@@ -223,15 +226,12 @@ impl Shell {
                             .child(self.tr("Signal path", "信号経路")),
                     ),
                 );
-        } else if let Some(song) = self.player.current_apple() {
+        } else if let Some(song) = self.player.current_catalog() {
             body = body
-                .child(self.apple_tile(&song.source, 96.))
+                .child(self.catalog_tile(&song.source, 96.))
                 .child(self.heading(song.title.clone(), 24.))
                 .child(self.note(song.artist.clone()))
-                .child(self.note(self.tr(
-                    "Apple Music · Playback unavailable",
-                    "Apple Music · 再生できません",
-                )));
+                .child(self.note(self.remote_status(&song.source)));
         } else {
             body = body
                 .child(self.heading(self.tr("No track selected", "曲が選択されていません"), 26.));
@@ -375,16 +375,13 @@ impl Shell {
                             .child(self.chip(i)),
                     ),
             );
-        } else if let Some(song) = self.player.current_apple() {
-            head = head.child(self.apple_tile(&song.source, 60.)).child(
+        } else if let Some(song) = self.player.current_catalog() {
+            head = head.child(self.catalog_tile(&song.source, 60.)).child(
                 col()
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().child(song.title.clone()))
-                    .child(self.note(self.tr(
-                        "Apple Music · Playback unavailable",
-                        "Apple Music · 再生できません",
-                    ))),
+                    .child(self.note(self.remote_status(&song.source))),
             );
         } else {
             head = head.child(self.tr("No track selected", "曲が選択されていません"));

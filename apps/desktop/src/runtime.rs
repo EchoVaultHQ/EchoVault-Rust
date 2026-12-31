@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod watch;
 struct Timer(Instant);
 impl Clock for Timer {
     fn now(&self) -> Duration {
@@ -26,9 +27,11 @@ impl Clock for Timer {
 }
 
 pub struct Runtime {
+    scan_lock: Arc<std::sync::Mutex<()>>,
+    pub youtube: super::youtube_player::Bridge,
     pub db: Library,
     profile_dir: PathBuf,
-    binary: PathBuf,
+    pub(super) binary: PathBuf,
     paths: Arc<std::sync::RwLock<std::collections::HashMap<u64, PathBuf>>>,
     pub images: std::collections::HashMap<i64, std::sync::Arc<gpui::RenderImage>>,
     pub lyrics: std::collections::HashMap<i64, Vec<(u64, String)>>,
@@ -45,6 +48,8 @@ pub struct Runtime {
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
+        // The GUI can no longer acknowledge a WebView close while joining the worker.
+        self.youtube.disconnect();
         self.done.store(true, Ordering::Release);
         if let Some(worker) = &self.worker {
             worker.thread().unpark();
@@ -158,7 +163,7 @@ impl Runtime {
             .collect()
         } else {
             if let Some(root) = root {
-                scan(&binary, dir, &mut db, root)?;
+                scan(&binary, dir, &mut db, root, &Progress::default())?;
             }
             let mut songs = vec![];
             loop {
@@ -179,60 +184,35 @@ impl Runtime {
             let rows=songs.iter().map(|s|serde_json::json!({"event":"library_file","path":dir.join(format!("{}.wav",s.id)),"tags":{"title":s.title,"artist":s.artist,"album":s.album,"year":1995+2*s.id,"genres":[(["Ambient","Folk","Jazz","Electronic"][(s.id%4)as usize])]}})).collect::<Vec<_>>();
             db.ingest(dir, &rows, || false)?;
         }
-        let mut images = std::collections::HashMap::new();
-        let mut lyrics = std::collections::HashMap::new();
-        let mut cache = echovault_desktop::services::Cache::new(8 << 20);
-        let covers_root = dir.join("covers").canonicalize().ok();
-        for (id, file) in db.covers()? {
-            let Ok(file) = PathBuf::from(file).canonicalize() else {
-                continue;
-            };
-            if !covers_root
-                .as_ref()
-                .is_some_and(|root| file.starts_with(root))
-                || file.metadata()?.len() > 8 << 20
-            {
-                continue;
-            }
-            let Ok(bytes) = fs::read(file) else { continue };
-            let key =
-                echovault_desktop::services::Key(SourceId::Local { content: id as u64 }, 0, 192);
-            if let Some(art) = cache.load(key, &bytes, 0) {
-                let mut pixels = art.pixels.clone();
-                for p in pixels.pixels_mut() {
-                    p.0.swap(0, 2);
-                }
-                images.insert(
-                    id,
-                    Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)])),
-                );
-            }
-        }
-        if !fixture {
-            for (id, path) in paths.iter().take(128) {
-                let sidecar = path.with_extension("lrc");
-                if sidecar.is_symlink()
-                    || !sidecar
-                        .metadata()
-                        .is_ok_and(|m| m.is_file() && m.len() <= 65536)
-                {
-                    continue;
-                }
-                if let Ok(text) = fs::read_to_string(sidecar) {
-                    lyrics.insert(*id as i64, echovault_desktop::services::lyrics(&text));
-                }
-            }
-        }
+        let (images, lyrics) = load_media(&db, dir, &paths, fixture)?;
         let paths = Arc::new(std::sync::RwLock::new(
             paths
                 .into_iter()
                 .collect::<std::collections::HashMap<_, _>>(),
         ));
         let resolve = paths.clone();
+        let fallback = dir.join(echovault_storage::DATABASE);
         let local = NativeTransport::new(binary.clone(), work.path().to_owned(), move |id| {
-            resolve.read().ok()?.get(&id).cloned()
+            let cached = resolve.read().ok()?.get(&id).cloned();
+            if cached.as_ref().is_some_and(|p| p.is_file()) {
+                return cached;
+            }
+            let survivor = Library::open(&fallback)
+                .ok()?
+                .paths(id as i64)
+                .ok()?
+                .into_iter()
+                .find(|p| p.is_file())?;
+            resolve.write().ok()?.insert(id, survivor.clone());
+            Some(survivor)
         });
-        let (port, mut owner) = Player::new(Timer(Instant::now()), local, UnsupportedTransport);
+        let (port, owner) = Player::new(Timer(Instant::now()), local, UnsupportedTransport);
+        let (renderer, youtube) = super::youtube_player::pair();
+        let mut owner = if fixture {
+            owner
+        } else {
+            owner.with_youtube(renderer)
+        };
         let saved = dir.join("playback-v1.json");
         let preserve =
             !fixture && (saved.is_symlink() || (saved.is_file() && owner.restore(&saved).is_err()));
@@ -303,6 +283,8 @@ impl Runtime {
             let _ = writer.join();
         });
         Ok(Self {
+            scan_lock:Default::default(),
+            youtube,
             images,
             catalog,
             lyrics,
@@ -347,7 +329,7 @@ impl Runtime {
         };
         self.songs.iter().position(|s| s.id as u64 == content)
     }
-    pub fn current_apple(&self) -> Option<&echovault_storage::catalog::CatalogSong> {
+    pub fn current_catalog(&self) -> Option<&echovault_storage::catalog::CatalogSong> {
         let snap = self.view.latest();
         self.catalog.get(&snap.entry.as_ref()?.source)
     }
@@ -364,22 +346,143 @@ impl Runtime {
     }
 }
 
-fn scan(binary: &Path, dir: &Path, db: &mut Library, root: PathBuf) -> Result<()> {
-    let scratch = tempfile::tempdir()?;
+type Images = std::collections::HashMap<i64, Arc<gpui::RenderImage>>;
+type ScanRequest = Option<(Vec<PathBuf>, Arc<Progress>)>;
+type Lyrics = std::collections::HashMap<i64, Vec<(u64, String)>>;
+pub struct Update {
+    pub songs: Vec<Song>,
+    pub images: Images,
+    pub lyrics: Lyrics,
+}
+fn load_media(
+    db: &Library,
+    dir: &Path,
+    paths: &[(u64, PathBuf)],
+    fixture: bool,
+) -> Result<(Images, Lyrics)> {
+    let mut images = std::collections::HashMap::new();
+    let mut lyrics = std::collections::HashMap::new();
+    let mut cache = echovault_desktop::services::Cache::new(8 << 20);
+    let covers_root = dir.join("covers").canonicalize().ok();
+    for (id, file) in db.covers()? {
+        let Ok(file) = PathBuf::from(file).canonicalize() else {
+            continue;
+        };
+        if !covers_root
+            .as_ref()
+            .is_some_and(|root| file.starts_with(root))
+            || file.metadata()?.len() > 8 << 20
+        {
+            continue;
+        }
+        let Ok(bytes) = fs::read(file) else { continue };
+        let key = echovault_desktop::services::Key(SourceId::Local { content: id as u64 }, 0, 192);
+        if let Some(art) = cache.load(key, &bytes, 0) {
+            let mut pixels = art.pixels.clone();
+            for p in pixels.pixels_mut() {
+                p.0.swap(0, 2);
+            }
+            images.insert(
+                id,
+                Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)])),
+            );
+        }
+    }
+    if !fixture {
+        for (id, path) in paths.iter().take(128) {
+            let sidecar = path.with_extension("lrc");
+            if sidecar.is_symlink()
+                || !sidecar
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() <= 65536)
+            {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(sidecar) {
+                lyrics.insert(*id as i64, echovault_desktop::services::lyrics(&text));
+            }
+        }
+    }
+
+    Ok((images, lyrics))
+}
+const IMPORT_EXTENSIONS: &[&str] = &[".mp3", ".flac", ".m4a", ".wav", ".ogg", ".aac", ".opus"];
+
+#[derive(Default)]
+pub struct Progress {
+    stop: AtomicBool,
+    total: std::sync::atomic::AtomicU64,
+    checked: std::sync::atomic::AtomicU64,
+}
+impl Progress {
+    pub fn cancel(&self) {
+        self.stop.store(true, Ordering::Release)
+    }
+    pub fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+    pub fn counts(&self) -> (u64, u64) {
+        (
+            self.checked.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
+    }
+}
+fn scan(
+    binary: &Path,
+    dir: &Path,
+    db: &mut Library,
+    root: PathBuf,
+    progress: &Progress,
+) -> Result<()> {
     let root = root.canonicalize()?;
+    scan_batch(
+        binary,
+        dir,
+        db,
+        &root,
+        &[root.to_str().ok_or("invalid root")?],
+        progress,
+    )?;
+    if root.is_dir() {
+        db.watch_root(&root)?;
+    }
+    Ok(())
+}
+fn scan_batch(
+    binary: &Path,
+    dir: &Path,
+    db: &mut Library,
+    root: &Path,
+    inputs: &[&str],
+    progress: &Progress,
+) -> Result<()> {
+    let scratch = tempfile::tempdir()?;
     let covers = dir.join("covers");
     fs::create_dir_all(&covers)?;
     let mut batch = vec![];
     library_scan(
         binary,
         scratch.path(),
-        &[root.to_str().ok_or("invalid root")?],
-        &[".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus", ".aiff"],
+        inputs,
+        IMPORT_EXTENSIONS,
         covers.to_str().ok_or("invalid profile")?,
         |e| {
+            if progress.cancelled() {
+                return Err(echovault_engine::Error::Closed);
+            }
+            if e["event"] == "library_total" {
+                progress
+                    .total
+                    .fetch_add(e["total"].as_u64().unwrap_or(0), Ordering::Relaxed);
+            }
+            if e["event"] != "library_file" {
+                return Ok(());
+            }
+            progress.checked.fetch_add(1, Ordering::Relaxed);
             batch.push(e);
             if batch.len() >= 256 {
-                db.ingest(&root, &batch, || false)
+                db.ingest(root, &batch, || progress.cancelled())
                     .map_err(|_| echovault_engine::Error::Malformed)?;
                 batch.clear();
             }
@@ -387,7 +490,7 @@ fn scan(binary: &Path, dir: &Path, db: &mut Library, root: PathBuf) -> Result<()
         },
     )
     .map_err(|e| format!("scan failed {e:?}"))?;
-    db.ingest(&root, &batch, || false)?;
+    db.ingest(root, &batch, || progress.cancelled())?;
 
     Ok(())
 }
@@ -404,15 +507,34 @@ impl Runtime {
             .filter_map(|(n, s)| liked.binary_search(&s.id).is_ok().then_some(n))
             .collect()
     }
-    pub fn importer(&self) -> impl FnOnce(PathBuf) -> Result<Vec<Song>> + Send + use<> {
+    pub fn importer(&self) -> impl FnOnce(ScanRequest) -> Result<Option<Update>> + Send + use<> {
+        let lock = self.scan_lock.clone();
         let dir = self.profile_dir.clone();
         let binary = self.binary.clone();
         let paths = self.paths.clone();
         move |root| {
+            let _guard = lock.lock().map_err(|_| "scanner unavailable")?;
             let mut db = Library::open(&dir.join(echovault_storage::DATABASE))?;
-            scan(&binary, &dir, &mut db, root)?;
+            if let Some((roots, progress)) = root {
+                let mut incomplete = false;
+                for root in roots {
+                    if progress.cancelled() {
+                        break;
+                    }
+                    if scan(&binary, &dir, &mut db, root, &progress).is_err()
+                        && !progress.cancelled()
+                    {
+                        incomplete = true
+                    }
+                }
+                if incomplete {
+                    return Err("incomplete scan".into());
+                }
+            } else if !watch::refresh(&binary, &dir, &mut db)? {
+                return Ok(None);
+            }
             let mut songs = vec![];
-            let mut available = std::collections::HashMap::new();
+            let mut available = Vec::new();
             loop {
                 let page = db.search("", 200, songs.len() as u32)?;
                 if page.is_empty() {
@@ -420,16 +542,19 @@ impl Runtime {
                 }
                 for song in &page {
                     if let Some(path) = db.paths(song.id)?.into_iter().find(|p| p.is_file()) {
-                        available.insert(song.id as u64, path);
+                        available.push((song.id as u64, path));
                     }
                 }
                 songs.extend(page);
             }
-            paths
-                .write()
-                .map_err(|_| "path lookup unavailable")?
-                .extend(available);
-            Ok(songs)
+            let (images, lyrics) = load_media(&db, &dir, &available, false)?;
+            *paths.write().map_err(|_| "path lookup unavailable")? =
+                available.into_iter().collect();
+            Ok(Some(Update {
+                songs,
+                images,
+                lyrics,
+            }))
         }
     }
 }
@@ -437,6 +562,26 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_electron_import_formats() {
+        for line in include_str!("../../../rewrite/evidence/P09-import-cases.jsonl").lines() {
+            let case: serde_json::Value = serde_json::from_str(line).unwrap();
+            if case["fn"] == "importExtensions" {
+                assert_eq!(case["ok"], serde_json::json!(IMPORT_EXTENSIONS));
+            } else {
+                let path = Path::new(case["args"][0].as_str().unwrap());
+                let matched = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|ext| {
+                        IMPORT_EXTENSIONS
+                            .iter()
+                            .any(|suffix| ext.eq_ignore_ascii_case(&suffix[1..]))
+                    });
+                assert_eq!(case["ok"], matched, "{line}");
+            }
+        }
+    }
     #[test]
     #[ignore = "requires the pinned engine and default device"]
     fn generated_folder_during_playback() -> Result<()> {
@@ -458,7 +603,9 @@ mod tests {
             thread::sleep(Duration::from_millis(30));
         }
         let session = app.view.latest().session;
-        let more = app.importer()(two)?;
+        let more = app.importer()(Some((vec![two], Default::default())))?
+            .unwrap()
+            .songs;
         assert_eq!(more.len(), 1);
         assert_eq!(app.db.paths(more[0].id)?.len(), 2);
         assert_eq!(app.view.latest().session, session);

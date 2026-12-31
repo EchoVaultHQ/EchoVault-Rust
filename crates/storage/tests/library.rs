@@ -3,6 +3,25 @@ use echovault_storage::{Result, library::*};
 use serde_json::json;
 use std::path::Path;
 #[test]
+fn replacements_split_from_unchanged_copies() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut db = Library::open(Path::new(":memory:"))?;
+    let file = |name: &str, hash: &str| json!({"event":"library_file","path":root.join(name),"hash":hash,"tags":{"title":hash}});
+    db.ingest(
+        root,
+        &[file("a", "old"), file("b", "old"), file("c", "old")],
+        || false,
+    )?;
+    db.ingest(root, &[file("a", "new")], || false)?;
+    assert_eq!(db.paths(1)?, vec![root.join("b"), root.join("c")]);
+    assert_eq!(db.paths(2)?, vec![root.join("a")]);
+    db.ingest(root, &[file("c", "new")], || false)?;
+    assert_eq!(db.paths(1)?, vec![root.join("b")]);
+    assert_eq!(db.paths(2)?, vec![root.join("a"), root.join("c")]);
+    assert_eq!(db.search("old", 10, 0)?[0].id, 1);
+    Ok(())
+}
+#[test]
 fn scans_and_editions() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut db = Library::open(Path::new(":memory:"))?;
@@ -25,10 +44,15 @@ fn scans_and_editions() -> Result<()> {
     bad["tags"] = json!(null);
     db.ingest(root, &[bad], || false)?;
     assert_eq!(db.search("broken", 1, 0)?.len(), 1);
+    db.ingest(root, &[row("three/d", "different", "Revised")], || false)?;
+    let revised = db.search("Revised", 1, 0)?;
+    assert_eq!(revised[0].id, 3);
+    assert!(db.search("Clean", 1, 0)?.is_empty());
     assert!(
-        db.ingest(root, &[row("one/a", "different", "X")], || false)
+        db.ingest(root, &[row("three/d", "b", "Conflict")], || false)
             .is_err()
     );
+    assert_eq!(db.search("Revised", 1, 0)?, revised);
     assert!(db.ingest(root, &rows, || true).is_err());
     assert!(
         db.ingest(root, &[row("../escape", "q", "X")], || false)

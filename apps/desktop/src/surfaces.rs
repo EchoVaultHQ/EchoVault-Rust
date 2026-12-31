@@ -175,78 +175,251 @@ impl Shell {
             .w_full(),
         )
     }
-    fn media(&self, cx: &mut Context<Self>) -> Div {
-        let mut body = col()
-            .gap_5()
-            .child(self.heading(self.tr("Media Management", "メディア管理"), 42.));
-        if self.scanning {
-            return body.child(self.note(self.tr("Scanning…", "スキャン中…")));
+    fn update_library(&mut self, update: runtime::Update, cx: &mut Context<Self>) {
+        self.player.songs = update.songs;
+        for image in std::mem::replace(&mut self.player.images, update.images).into_values() {
+            cx.drop_image(image, None);
         }
-        body = body.child(
-            row()
-                .id("add")
-                .cursor_pointer()
-                .rounded_full()
-                .px_4()
-                .h(px(44.))
-                .bg(self.color(4))
-                .text_color(self.color(0))
-                .child(self.tr("+ Add folder", "＋ フォルダを追加"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.scanning {
-                        return;
-                    }
-                    let importer = this.player.importer();
-                    let prompt = cx.prompt_for_paths(PathPromptOptions {
-                        files: false,
-                        directories: true,
-                        multiple: false,
-                        prompt: None,
-                    });
-                    cx.spawn(async move |this, cx| {
-                        let Ok(Ok(Some(mut paths))) = prompt.await else {
-                            return;
-                        };
-                        let Some(root) = paths.pop() else { return };
-                        apple_web::wait_for_window(cx).await;
-                        if this
-                            .update(cx, |s, cx| {
-                                s.scanning = true;
-                                cx.notify()
-                            })
-                            .is_err()
-                        {
-                            return;
-                        }
-                        let result = cx
-                            .background_executor()
-                            .spawn(async move { importer(root) })
-                            .await;
-                        apple_web::wait_for_window(cx).await;
-                        let _ = this.update(cx, |s, cx| {
-                            s.scanning = false;
-                            match result {
-                                Ok(songs) => {
-                                    s.player.songs = songs;
-                                    s.browse = browse::Browse::load(&s.player);
-                                    s.countries = countries::Countries::load(&s.player);
-                                    s.player.error = None;
-                                    s.menu = None;
-                                    s.back.clear();
-                                    s.forward.clear();
-                                    s.likes = s.player.liked();
-                                    s.home_data.reload(&s.player);
-                                    s.page = Page::Library;
-                                    s.request_search(false, cx);
-                                }
-                                Err(_) => s.player.error = Some("Scan failed".into()),
-                            }
-                            cx.notify();
+        self.player.lyrics = update.lyrics;
+        self.browse = browse::Browse::load(&self.player);
+        self.countries = countries::Countries::load(&self.player);
+        self.likes = self.player.liked();
+        self.home_data.reload(&self.player);
+        self.enter_detail();
+        if self.page == Page::Stats {
+            self.insights = insights::Stats::read(&self.player, &self.countries);
+        }
+        if self.page == Page::Search {
+            self.request_search(self.expanded, cx);
+        }
+        cx.notify();
+    }
+    pub fn check_folders(&mut self, cx: &mut Context<Self>) {
+        if self.player.fixture
+            || self.scanning.is_some()
+            || self.watching
+            || std::time::Instant::now() < self.watch_after
+        {
+            return;
+        }
+        self.watching = true;
+        let importer = self.player.importer();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { importer(None) })
+                .await;
+            apple_web::wait_for_window(cx).await;
+            let _ = this.update(cx, |s, cx| {
+                s.watching = false;
+                s.watch_after = std::time::Instant::now() + Duration::from_secs(15);
+                if let Ok(Some(update)) = result
+                    && s.scanning.is_none()
+                {
+                    s.update_library(update, cx);
+                }
+            });
+        })
+        .detach();
+    }
+    fn scan_folders(&mut self, roots: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if self.scanning.is_some() || roots.is_empty() {
+            return;
+        }
+        let progress = Arc::new(runtime::Progress::default());
+        self.scanning = Some(progress.clone());
+        self.scan_result = None;
+        let before = self.player.songs.len();
+        let importer = self.player.importer();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let task = progress.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { importer(Some((roots, task))) })
+                .await;
+            apple_web::wait_for_window(cx).await;
+            let _ = this.update(cx, |s, cx| {
+                s.scanning = None;
+                let status = if progress.cancelled() {
+                    s.tr("Scan canceled", "スキャンをキャンセルしました")
+                } else {
+                    s.tr("Scan complete", "スキャン完了")
+                };
+                match result {
+                    Ok(Some(update)) => {
+                        let added = update.songs.len().saturating_sub(before);
+                        s.update_library(update, cx);
+                        s.player.error = None;
+                        let checked = progress.counts().0;
+                        s.scan_result = Some(if s.ja {
+                            format!("{status} · {checked} 件確認、{added} 曲追加")
+                        } else {
+                            format!("{status} · {checked} checked, {added} added")
                         });
+                    }
+                    _ => {
+                        s.player.error = Some(
+                            s.tr(
+                                "Scan incomplete. Check folder access and try again.",
+                                "スキャン未完了。フォルダへのアクセスを確認してください。",
+                            )
+                            .into(),
+                        )
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn media(&self, cx: &mut Context<Self>) -> Div {
+        let roots = self.player.db.watched_roots().unwrap_or_default();
+        let mut head = row()
+            .gap_3()
+            .flex_wrap()
+            .child(self.heading(self.tr("Library folders", "ライブラリフォルダ"), 38.))
+            .child(div().flex_1());
+        if let Some(progress) = &self.scanning {
+            let cancel = progress.clone();
+            head = head.child(
+                row()
+                    .id("cancel-scan")
+                    .cursor_pointer()
+                    .child(if progress.cancelled() {
+                        self.tr("Canceling…", "キャンセル中…")
+                    } else {
+                        self.tr("Cancel scan", "キャンセル")
                     })
-                    .detach();
-                })),
-        );
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cancel.cancel();
+                        cx.notify();
+                    })),
+            );
+        } else {
+            if !roots.is_empty() {
+                let folders = roots.clone();
+                head = head.child(
+                    row()
+                        .id("rescan-all")
+                        .cursor_pointer()
+                        .rounded_full()
+                        .px_4()
+                        .py_2()
+                        .bg(self.color(2))
+                        .child(self.tr("Rescan all", "すべて再スキャン"))
+                        .on_click(
+                            cx.listener(move |s, _, _, cx| s.scan_folders(folders.clone(), cx)),
+                        ),
+                );
+            }
+            head = head.child(
+                row()
+                    .id("add")
+                    .cursor_pointer()
+                    .rounded_full()
+                    .px_4()
+                    .h(px(44.))
+                    .bg(self.color(4))
+                    .text_color(self.color(0))
+                    .child(self.tr("+ Add folder", "＋ フォルダを追加"))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        let prompt = cx.prompt_for_paths(PathPromptOptions {
+                            files: false,
+                            directories: true,
+                            multiple: false,
+                            prompt: None,
+                        });
+                        cx.spawn(async move |this, cx| {
+                            let Ok(Ok(Some(paths))) = prompt.await else {
+                                return;
+                            };
+                            apple_web::wait_for_window(cx).await;
+                            let _ = this.update(cx, |s, cx| s.scan_folders(paths, cx));
+                        })
+                        .detach();
+                    })),
+            );
+        }
+        let mut body=col().gap_5().child(head).child(div().text_color(self.color(5)).child(self.tr(
+            "Folders you add are scanned for music, including every subfolder, and watched for changes. Your files are never moved, changed or deleted.",
+            "追加したフォルダ内の音楽をサブフォルダも含めてスキャンし、変更を監視します。ファイルを移動・変更・削除することはありません。")));
+        if let Some(progress) = &self.scanning {
+            let (checked, total) = progress.counts();
+            let ratio = if total > 0 {
+                (checked as f32 / total as f32).min(1.)
+            } else {
+                0.
+            };
+            body = body.child(
+                col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w_full()
+                            .rounded_full()
+                            .h(px(5.))
+                            .bg(self.color(2))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .w(relative(ratio))
+                                    .bg(self.color(9)),
+                            ),
+                    )
+                    .child(self.note(format!(
+                        "{} {checked} / {total} · {:.0}%",
+                        self.tr("Scanning", "スキャン中"),
+                        100. * ratio
+                    ))),
+            );
+        }
+        if let Some(result) = &self.scan_result {
+            body = body.child(
+                row().justify_between().child(result.clone()).child(
+                    row()
+                        .id("dismiss-result")
+                        .cursor_pointer()
+                        .child(self.tr("Dismiss", "閉じる"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.scan_result = None;
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
+        for (i, path) in roots.iter().enumerate() {
+            let folder = path.clone();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            body = body.child(
+                row()
+                    .gap_3()
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(name)
+                            .child(self.note(path.display().to_string())),
+                    )
+                    .when(self.scanning.is_none(), |r| {
+                        r.child(
+                            row()
+                                .id(("rescan-folder", i))
+                                .cursor_pointer()
+                                .py_2()
+                                .child(self.tr("Rescan", "再スキャン"))
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    s.scan_folders(vec![folder.clone()], cx)
+                                })),
+                        )
+                    }),
+            );
+        }
         if let Some(error) = &self.player.error {
             body = body.child(self.note(error.clone()));
         }
@@ -265,6 +438,8 @@ impl Shell {
             Country(_) | Genre(_) | Songs | Search | Liked | Playlist(_) => {
                 return self.collection(width, cx);
             }
+            Youtube => self.youtube_page(cx),
+            YoutubeDetail(id) => self.youtube_detail(id, cx),
             Apple => {
                 if let Some(child) = self.apple_child(cx) {
                     return child;

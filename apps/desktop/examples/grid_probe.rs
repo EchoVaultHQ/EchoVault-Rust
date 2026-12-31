@@ -26,6 +26,7 @@ fn source_name(source: Source) -> &'static str {
     match source {
         Source::Local => "Local",
         Source::AppleMusic => "Apple Music",
+        Source::YouTube => "YouTube Music",
     }
 }
 

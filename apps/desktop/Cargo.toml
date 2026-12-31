@@ -38,7 +38,7 @@ souvlaki = { version = "0.8", optional = true }
 echovault-providers = { path = "../../crates/providers", features = ["fixtures"] }
 
 [features]
-snapshots = ["desktop", "gpui_platform/test-support"]
+snapshots = ["desktop", "gpui_platform/test-support","echovault-providers/fixtures"]
 desktop = [
     "dep:resvg", "dep:base64", "dep:unicode-segmentation", "dep:icu_collator", "dep:icu_normalizer",
     "dep:echovault-core", "dep:echovault-providers", "dep:echovault-engine",

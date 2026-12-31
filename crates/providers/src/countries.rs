@@ -182,7 +182,7 @@ fn brainz(name: &str, answer: &Value) -> Option<Match> {
     deprecated,
     reason = "ring supports these HTTPS endpoints without an additional native toolchain. Revisit the provider before release."
 )]
-fn client(seconds: u64) -> ureq::Agent {
+pub(crate) fn client(seconds: u64) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .unversioned_rustls_crypto_provider(rustls::crypto::ring::default_provider().into())
         .build();

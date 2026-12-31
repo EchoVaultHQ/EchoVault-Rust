@@ -87,6 +87,7 @@ pub struct Player<C, L, A> {
     clock: C,
     local: L,
     apple: A,
+    youtube: Option<Box<dyn Transport + Send>>,
     account: Account,
     search: Search,
 
@@ -124,6 +125,7 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
                 clock,
                 local,
                 apple,
+                youtube: None,
                 inbox,
                 view: PlaybackView(Arc::new(RwLock::new(Arc::new(state.clone())))),
                 state,
@@ -305,9 +307,15 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
         self.state.revision += 1;
     }
 
+    pub fn with_youtube(mut self, transport: impl Transport + Send + 'static) -> Self {
+        self.youtube = Some(Box::new(transport));
+        self
+    }
+
     fn renderer(&mut self, source: Source) -> &mut dyn Transport {
         match source {
             Source::Local => &mut self.local,
+            Source::YouTube => self.youtube.as_deref_mut().expect("checked at start"),
             Source::AppleMusic => &mut self.apple,
         }
     }
@@ -457,13 +465,18 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
             return true;
         };
         let provider = entry.source.provider();
+        if provider == Source::YouTube && self.youtube.is_none() {
+            self.fail(PlaybackError::Unsupported);
+            return true;
+        }
         self.state.capabilities = self.renderer(provider).capabilities();
         if let Err(error) = entry.source.check_scope(&self.account) {
             self.fail(error);
             return true;
         }
-        if provider == Source::Local {
-            let _ = self.local.volume(self.state.volume);
+        if provider != Source::AppleMusic {
+            let volume = self.state.volume;
+            let _ = self.renderer(provider).volume(volume);
         }
         let session = self.session(entry.occurrence);
         let request = Start {
@@ -525,6 +538,15 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
     fn report(&mut self, event: Event) {
         match event {
             Event::Failed(error) => self.fail(error),
+            Event::Paused
+                if self
+                    .output
+                    .is_some_and(|(source, _)| source == Source::YouTube) =>
+            {
+                self.anchor(self.state.position_at(self.clock.now()));
+                self.paused = true;
+                self.state.phase = Phase::Paused;
+            }
             Event::OutputChanged(quality) => self.state.quality = quality,
             Event::Ended if self.state.phase == Phase::Playing => self.advance(true),
             Event::Buffering if !self.paused && self.state.phase != Phase::Seeking => {
@@ -532,8 +554,13 @@ impl<C: Clock, L: Transport, A: Transport> Player<C, L, A> {
                 self.state.phase = Phase::Buffering;
             }
             Event::Playing(quality)
-                if matches!(self.state.phase, Phase::Resolving | Phase::Buffering) =>
+                if matches!(self.state.phase, Phase::Resolving | Phase::Buffering)
+                    || (self.state.phase == Phase::Paused
+                        && self
+                            .output
+                            .is_some_and(|(source, _)| source == Source::YouTube)) =>
             {
+                self.paused = false;
                 self.anchor(self.state.position.elapsed);
                 self.state.phase = Phase::Playing;
                 self.state.quality = quality;

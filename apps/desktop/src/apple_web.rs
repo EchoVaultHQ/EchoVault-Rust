@@ -16,7 +16,7 @@ pub enum Status {
 // WebView2 initialization pumps the Windows message queue. GPUI foreground tasks
 // that wake during this call must defer updates until the current borrow ends.
 thread_local! {
-    static CREATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(super) static CREATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 pub async fn wait_for_window(cx: &gpui::AsyncApp) {
     while CREATING.get() {

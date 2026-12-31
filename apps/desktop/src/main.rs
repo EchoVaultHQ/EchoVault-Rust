@@ -19,6 +19,8 @@ mod search;
 mod settings;
 use field::Target;
 mod surfaces;
+mod youtube;
+mod youtube_player;
 use echovault_core::{Command, Phase};
 use echovault_desktop::{Layout, Panel};
 use echovault_providers::Operation;
@@ -40,6 +42,8 @@ enum Page {
     Album(usize),
     Search,
     Apple,
+    Youtube,
+    YoutubeDetail(usize),
     Enhance,
     Media,
     Liked,
@@ -103,6 +107,8 @@ enum Intent {
 }
 struct Shell {
     apple: apple::Discovery,
+    youtube: youtube::Search,
+    yt_screen: youtube_player::Screen,
     player: Runtime,
     home_data: home::HomeData,
     browse: browse::Browse,
@@ -130,7 +136,10 @@ struct Shell {
     ja: bool,
     mini: bool,
     compact: panels::Mini,
-    scanning: bool,
+    scanning: Option<Arc<runtime::Progress>>,
+    scan_result: Option<String>,
+    watching: bool,
+    watch_after: std::time::Instant,
     tour: Option<usize>,
     menu: Option<usize>,
     likes: Vec<usize>,
@@ -808,7 +817,11 @@ impl Render for Shell {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drag_end));
         if self.mini {
             self.update_backdrop(cx);
-            return root.child(self.mini_controls(cx));
+            return root
+                .when(self.yt_screen.active(), |r| {
+                    r.child(self.yt_screen.surface())
+                })
+                .child(self.mini_controls(cx));
         }
         if self.page == Page::Immersive {
             let mut body = row().flex_1().justify_center().gap_8();
@@ -825,6 +838,9 @@ impl Render for Shell {
                     .child(self.lyric_lines(i, cx));
             }
             return root
+                .when(self.yt_screen.active(), |r| {
+                    r.child(self.yt_screen.surface())
+                })
                 .child(
                     self.button("close-full", Intent::Back, cx)
                         .size(px(40.))
@@ -974,6 +990,9 @@ impl Render for Shell {
             )
         })
         .child(self.top(cx))
+        .when(self.yt_screen.active(), |r| {
+            r.child(self.yt_screen.surface())
+        })
         .child(middle.relative())
         .child(self.player_bar(width, cx))
     }
@@ -987,7 +1006,7 @@ fn main() -> echovault_storage::Result<()> {
         let mut runtime = Runtime::new(true, None)?;
         let first = runtime.entry(0);
         let dir = tempfile::tempdir()?;
-        let binary = std::env::current_exe()?
+        let packaged = std::env::current_exe()?
             .parent()
             .ok_or("missing runtime directory")?
             .join(if cfg!(windows) {
@@ -995,8 +1014,14 @@ fn main() -> echovault_storage::Result<()> {
             } else {
                 "engine/echovault-engine-linux-x64"
             });
+        // Debug builds share target/engine. Release probes must validate the package itself.
+        let binary = if cfg!(debug_assertions) {
+            &runtime.binary
+        } else {
+            &packaged
+        };
         let engine = echovault_engine::process::Engine::start(
-            &binary,
+            binary,
             dir.path(),
             echovault_engine::process::Mode::NullOutput,
         )
@@ -1009,6 +1034,11 @@ fn main() -> echovault_storage::Result<()> {
         println!("PASS offline engine, storage, migration and rollback");
         return Ok(());
     }
+    let yt_ui = std::env::args().any(|s| s == "--youtube-ui-check");
+    if yt_ui && !cfg!(feature = "snapshots") {
+        return Err("UI checks require snapshots".into());
+    }
+    let probe_yt = std::env::args().any(|s| s == "--youtube-sdk-check");
     let probe_sdk = std::env::args().any(|s| s == "--apple-auth-check");
     let check_login = std::env::args().any(|s| s == "--apple-login-check");
     let preview_login = check_login || std::env::args().any(|s| s == "--apple-login-preview");
@@ -1016,13 +1046,17 @@ fn main() -> echovault_storage::Result<()> {
     if probe_sdk && preview_login {
         return Err("Choose only one Apple sign-in check".into());
     }
-    let fixture = inspect || std::env::args().any(|s| s == "--fixture");
+    let fixture = yt_ui || probe_yt || inspect || std::env::args().any(|s| s == "--fixture");
     let folder = std::env::args_os()
         .skip_while(|s| s != "--folder")
         .nth(1)
         .map(Into::into);
     let dir = ipc::directory(fixture)?;
-    let dir = if check_login || probe_sdk {
+    let dir = if yt_ui {
+        dir.join("youtube-ui")
+    } else if probe_yt {
+        dir.join("youtube-check")
+    } else if check_login || probe_sdk {
         dir.join("sign-in-check")
     } else if preview_login {
         dir.join("sign-in-preview")
@@ -1034,7 +1068,7 @@ fn main() -> echovault_storage::Result<()> {
         return Ok(());
     }
     let Some(owner) = ipc::Owner::claim(&dir)? else {
-        if check_login || probe_sdk {
+        if yt_ui || probe_yt || check_login || probe_sdk {
             return Err("Another sign-in check is running".into());
         }
         ipc::send(&dir, ipc::Control::Show)?;
@@ -1071,7 +1105,9 @@ fn main() -> echovault_storage::Result<()> {
                     "EchoVault"
                 });
                 cx.new(move |cx| {
-                    if inspect {
+                    if probe_yt {
+                        cx.on_next_frame(window, |s: &mut Shell, w, cx| s.probe_youtube(w, cx));
+                    } else if inspect {
                         window.activate_window();
                         cx.on_next_frame(window, move |s: &mut Shell, w, cx| {
                             if preview_login {
@@ -1087,6 +1123,10 @@ fn main() -> echovault_storage::Result<()> {
                         });
                     }
                     let focus = cx.focus_handle();
+                    #[cfg(feature = "snapshots")]
+                    if yt_ui {
+                        youtube::verify(0, window, cx);
+                    }
                     focus.focus(window, cx);
                     if fixture && std::env::args().any(|a| a == "--verify") {
                         verify(0, window, cx);
@@ -1118,6 +1158,13 @@ fn main() -> echovault_storage::Result<()> {
                                         shell.start_lookup(cx);
                                     }
                                     platform.poll(shell, w);
+                                    shell.check_folders(cx);
+                                    shell.youtube_tick(w, cx);
+                                    if shell.page == Page::Youtube {
+                                        shell.load_explore(cx);
+                                    } else if let Page::YoutubeDetail(id) = shell.page {
+                                        shell.load_youtube_detail(id, cx);
+                                    }
                                     shell.apple_tick(w, cx);
                                     if let Some(test) = &mut soak {
                                         test.tick(shell, w);
@@ -1146,6 +1193,7 @@ fn main() -> echovault_storage::Result<()> {
                                     };
                                     let current = snapshot.revision;
                                     if s.expire_saved()
+                                        || s.scanning.is_some()
                                         || s.home_data.expire()
                                         || current != revision
                                     {
@@ -1170,6 +1218,8 @@ fn main() -> echovault_storage::Result<()> {
                     let likes = player.liked();
                     Shell {
                         apple: Default::default(),
+                        youtube: Default::default(),
+                        yt_screen: Default::default(),
                         controls: Default::default(),
                         globe: Default::default(),
                         countries: countries::Countries::load(&player),
@@ -1201,7 +1251,10 @@ fn main() -> echovault_storage::Result<()> {
                         ja,
                         mini: false,
                         compact: Default::default(),
-                        scanning: false,
+                        scanning: None,
+                        scan_result: None,
+                        watching: false,
+                        watch_after: std::time::Instant::now() + Duration::from_secs(5),
                         menu: None,
                         likes,
                         art: (0..12).map(art).collect(),
@@ -1212,10 +1265,10 @@ fn main() -> echovault_storage::Result<()> {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
-    if (probe_sdk || check_login)
+    if (yt_ui || probe_yt || probe_sdk || check_login)
         && !SIGN_IN_CHECK_PASSED.load(std::sync::atomic::Ordering::Relaxed)
     {
-        return Err("Apple sign-in startup check failed".into());
+        return Err("Embedded player or sign-in startup check failed".into());
     }
     Ok(())
 }

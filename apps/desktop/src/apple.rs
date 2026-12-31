@@ -38,6 +38,9 @@ impl Discovery {
 }
 fn artwork(client: &Client, item: &Item) -> Option<Arc<RenderImage>> {
     let data = client.thumbnail(item)?;
+    decode_cover(data)
+}
+pub(super) fn decode_cover(data: Vec<u8>) -> Option<Arc<RenderImage>> {
     let mut reader =
         image::ImageReader::with_format(std::io::Cursor::new(data), image::ImageFormat::Jpeg);
     let mut limit = image::Limits::default();
@@ -128,7 +131,13 @@ impl Shell {
             });
         }));
     }
-    pub fn apple_tile(&self, source: &echovault_domain::SourceId, side: f32) -> Div {
+    pub fn catalog_tile(&self, source: &echovault_domain::SourceId, side: f32) -> Div {
+        if let Some(cover) = self.youtube.covers.get(source) {
+            return row()
+                .flex_none()
+                .size(px(side))
+                .child(img(cover.clone()).size_full().rounded(px(side / 9.)));
+        }
         let index = self.apple.chart.as_ref().and_then(|chart| {
             chart
                 .items

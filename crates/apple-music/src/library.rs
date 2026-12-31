@@ -43,13 +43,36 @@ impl List {
             path: format!("/v1/me/library/{}", section.path()),
         }
     }
+    fn catalog(market: &str, section: Section) -> Self {
+        Self {
+            section,
+            path: format!("/v1/catalog/{market}/{}", section.path()),
+        }
+    }
     pub fn tracks(&self, item: &Item) -> Option<Self> {
-        if !matches!(self.section, Section::Albums | Section::Playlists) || !valid_id(&item.id) {
+        if !valid_id(&item.id) {
             return None;
         }
+        if self.section == Section::Artists {
+            return Some(Self {
+                section: Section::Albums,
+                path: format!("{}/{}/albums", self.path, item.id),
+            });
+        }
+        if !matches!(self.section, Section::Albums | Section::Playlists) {
+            return None;
+        }
+        let base = if self.path.starts_with("/v1/catalog/") {
+            self.path
+                .split('/')
+                .nth(3)
+                .map(|sf| format!("/v1/catalog/{sf}"))?
+        } else {
+            "/v1/me/library".to_owned()
+        };
         Some(Self {
             section: Section::Songs,
-            path: format!("{}/{}/tracks", self.path, item.id),
+            path: format!("{base}/{}/{}/tracks", self.section.path(), item.id),
         })
     }
     fn page(&self, offset: usize) -> Cursor {
@@ -103,7 +126,7 @@ fn clean(s: &Value) -> String {
         .take(256)
         .collect()
 }
-fn parse(cursor: &Cursor, value: &Value) -> Result<Page, Failure> {
+fn items(section: Section, value: &Value) -> Result<Vec<Item>, Failure> {
     let data = value["data"].as_array().ok_or(Failure::Invalid)?;
     if data.len() > 100 {
         return Err(Failure::Invalid);
@@ -112,7 +135,7 @@ fn parse(cursor: &Cursor, value: &Value) -> Result<Page, Failure> {
         .iter()
         .filter_map(|entry| {
             let kind = entry["type"].as_str()?;
-            if kind.strip_prefix("library-").unwrap_or(kind) != cursor.list.section.path() {
+            if kind.strip_prefix("library-").unwrap_or(kind) != section.path() {
                 return None;
             }
             let id = entry["id"].as_str()?;
@@ -124,7 +147,7 @@ fn parse(cursor: &Cursor, value: &Value) -> Result<Page, Failure> {
             if name.trim().is_empty() {
                 return None;
             }
-            let catalog_id = if cursor.list.section == Section::Songs {
+            let catalog_id = if section == Section::Songs {
                 a["playParams"]["catalogId"]
                     .as_str()
                     .or_else(|| (kind == "songs").then_some(id))
@@ -148,13 +171,17 @@ fn parse(cursor: &Cursor, value: &Value) -> Result<Page, Failure> {
     if !data.is_empty() && items.is_empty() {
         return Err(Failure::Invalid);
     }
+    Ok(items)
+}
+fn parse(cursor: &Cursor, value: &Value) -> Result<Page, Failure> {
+    let items = items(cursor.list.section, value)?;
     // Never follow a server-provided URL with account headers. Retain only a
     // forward offset on this exact collection, then rebuild the URL ourselves.
     let next = match &value["next"] {
         Value::Null => None,
         Value::String(path) => {
             let (base, query) = path.split_once('?').ok_or(Failure::Invalid)?;
-            if base != cursor.list.path || data.is_empty() {
+            if base != cursor.list.path || items.is_empty() {
                 return Err(Failure::Invalid);
             }
             let mut offsets =
@@ -255,7 +282,52 @@ pub struct Session {
     http: Client,
     grant: Arc<Credentials>,
 }
+pub struct SearchGroup {
+    pub list: List,
+    pub items: Vec<Item>,
+}
+fn search_url(market: &str, term: &str) -> Result<String, Failure> {
+    let term = term.trim();
+    if market.len() != 2
+        || !market.bytes().all(|b| b.is_ascii_lowercase())
+        || term.is_empty()
+        || term.chars().count() > 200
+    {
+        return Err(Failure::Invalid);
+    }
+    let params = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("term", term)
+        .append_pair("limit", "20")
+        .append_pair("types", "songs,albums,artists,playlists")
+        .finish();
+    Ok(format!("{ORIGIN}/v1/catalog/{market}/search?{params}"))
+}
+fn search_groups(market: &str, body: &Value) -> Result<Vec<SearchGroup>, Failure> {
+    let results = body["results"].as_object().ok_or(Failure::Invalid)?;
+    let mut groups = vec![];
+    for section in [
+        Section::Songs,
+        Section::Albums,
+        Section::Artists,
+        Section::Playlists,
+    ] {
+        if let Some(result) = results.get(section.path())
+            && let Ok(items) = items(section, result)
+            && !items.is_empty()
+        {
+            groups.push(SearchGroup {
+                list: List::catalog(market, section),
+                items,
+            });
+        }
+    }
+    Ok(groups)
+}
 impl Session {
+    pub fn search(&self, term: &str) -> Result<Vec<SearchGroup>, Failure> {
+        let address = search_url(&self.market, term)?;
+        search_groups(&self.market, &self.grant.get(&self.http, &address)?)
+    }
     pub fn fetch(&self, page: &Cursor) -> Result<Page, Failure> {
         parse(page, &self.grant.get(&self.http, &page.url())?)
     }
@@ -264,6 +336,33 @@ impl Session {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn catalog_search_keeps_storefront_and_resource_kind() {
+        let address = search_url("jp", "  夜 & ?limit=1 ").unwrap();
+        let parsed = url::Url::parse(&address).unwrap();
+        assert_eq!(parsed.path(), "/v1/catalog/jp/search");
+        assert_eq!(parsed.query_pairs().next().unwrap().1, "夜 & ?limit=1");
+        assert_eq!(parsed.query_pairs().count(), 3);
+        assert!(search_url("../", "a").is_err());
+        let data = json!({"results":{
+            "songs":{"data":[{"type":"songs","id":"42","attributes":{"name":"Song"}}],"next":"/another-page"},
+            "albums":{"data":[{"type":"albums","id":"23","attributes":{"name":"Album"}}]},
+            "artists":{"data":[{"type":"artists","id":"14","attributes":{"name":"Artist"}}]},
+            "playlists":{"data":[{"type":"playlists","id":"pl.list","attributes":{"name":"List"}},{"type":"playlists","id":"../bad","attributes":{"name":"bad"}}]}
+        }});
+        let groups = search_groups("jp", &data).unwrap();
+        assert_eq!(groups.len(), 4);
+        assert_eq!(groups[0].items[0].catalog_id.as_deref(), Some("42"));
+        assert_eq!(groups[3].items.len(), 1);
+        let open = |n: usize| groups[n].list.tracks(&groups[n].items[0]).unwrap();
+        assert_eq!(open(1).path, "/v1/catalog/jp/albums/23/tracks");
+        assert_eq!(open(2).path, "/v1/catalog/jp/artists/14/albums");
+        assert_eq!(
+            open(2).tracks(&groups[1].items[0]).unwrap().path,
+            open(1).path
+        );
+        assert_eq!(open(3).path, "/v1/catalog/jp/playlists/pl.list/tracks");
+    }
     #[test]
     fn authorization_inputs_cannot_inject_markup_or_headers() {
         for invalid in ["", "a..b", "a.b.c.d", "a.b.c\"", "a.b.<tag>", "a.b.c\n"] {
@@ -298,6 +397,16 @@ mod tests {
             value["next"] = json!(invalid);
             assert!(parse(&first, &value).is_err());
         }
+    }
+    #[test]
+    fn artist_albums_open_tracks_by_album_id() {
+        let artists = List::new(Section::Artists);
+        let page=parse(&artists.first(),&json!({"data":[{"type":"library-artists","id":"r.example","attributes":{"name":"Artist"}}]})).unwrap();
+        let albums = artists.tracks(&page.items[0]).unwrap();
+        assert_eq!(albums.path, "/v1/me/library/artists/r.example/albums");
+        let page=parse(&albums.first(),&json!({"data":[{"type":"library-albums","id":"l.example","attributes":{"name":"Album"}}]})).unwrap();
+        let songs = albums.tracks(&page.items[0]).unwrap();
+        assert_eq!(songs.path, "/v1/me/library/albums/l.example/tracks");
     }
     #[test]
     fn restricted_detail_and_errors() {

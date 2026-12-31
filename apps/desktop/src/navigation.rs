@@ -200,10 +200,18 @@ impl Shell {
                     cx,
                 ))
                 .child(self.nav_link(
+                    2,
+                    MUSIC_2,
+                    "YouTube Music".into(),
+                    self.tr("Your library", "ライブラリ").into(),
+                    Intent::Go(Page::Youtube),
+                    cx,
+                ))
+                .child(self.nav_link(
                     1,
                     MUSIC_2,
                     "Apple Music".into(),
-                    self.tr("Not connected", "未接続").into(),
+                    self.apple_connection_label().into(),
                     Intent::Go(Page::Apple),
                     cx,
                 ))

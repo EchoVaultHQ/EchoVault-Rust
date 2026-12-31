@@ -9,6 +9,7 @@ pub use playback::*;
 pub enum Source {
     Local,
     AppleMusic,
+    YouTube,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +53,7 @@ impl Source {
     pub fn initial(self) -> Capabilities {
         let blocked = Capability::Unavailable(match self {
             Self::Local => Reason::MissingRenderer,
-            Self::AppleMusic => Reason::UnsupportedPlatform,
+            Self::AppleMusic | Self::YouTube => Reason::UnsupportedPlatform,
         });
         Capabilities {
             playback: blocked,

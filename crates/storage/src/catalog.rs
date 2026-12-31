@@ -2,6 +2,10 @@
 use super::{library::Library, *};
 use echovault_domain::SourceId;
 
+// Reserved namespace outside the two-letter Apple storefronts. Share the
+// existing id sequence so edition IDs remain unique across remote providers.
+const YOUTUBE: &str = "youtube";
+
 pub(crate) fn upgrade(db: &mut Connection) -> Result<()> {
     let tx = db.transaction()?;
     tx.execute_batch(
@@ -35,9 +39,13 @@ impl Library {
             .query_map([], |row| {
                 Ok(CatalogSong {
                     id: row.get(0)?,
-                    source: SourceId::Catalog {
-                        storefront: row.get(1)?,
-                        song: row.get(2)?,
+                    source: if row.get::<_, String>(1)? == YOUTUBE {
+                        SourceId::YouTube { video: row.get(2)? }
+                    } else {
+                        SourceId::Catalog {
+                            storefront: row.get(1)?,
+                            song: row.get(2)?,
+                        }
                     },
                     title: row.get(3)?,
                     artist: row.get(4)?,
@@ -54,26 +62,37 @@ impl Library {
         artist: &str,
         saved: Option<bool>,
     ) -> Result<CatalogSong> {
-        let SourceId::Catalog { storefront, song } = source else {
-            return Err("expected catalog source".into());
+        let (storefront, song) = match source {
+            SourceId::Catalog { storefront, song }
+                if storefront.len() == 2
+                    && storefront.bytes().all(|b| b.is_ascii_lowercase())
+                    && !song.is_empty()
+                    && song.len() <= 20
+                    && song.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                (storefront.as_str(), song)
+            }
+            SourceId::YouTube { video }
+                if saved.is_none() && source.check_scope(&Default::default()).is_ok() =>
+            {
+                (YOUTUBE, video)
+            }
+            _ => return Err("invalid catalog source".into()),
         };
-        if storefront.len() != 2
-            || !storefront.bytes().all(|b| b.is_ascii_lowercase())
-            || song.is_empty()
-            || song.len() > 20
-            || !song.bytes().all(|b| b.is_ascii_digit())
-            || title.trim().is_empty()
-        {
+        if title.trim().is_empty() {
             return Err("invalid catalog metadata".into());
         }
-        let (id, saved) = self.0.query_row(
-            "INSERT INTO catalog_songs(storefront,song,title,artist,saved)
+        let (id, saved) = self
+            .0
+            .prepare_cached(
+                "INSERT INTO catalog_songs(storefront,song,title,artist,saved)
             VALUES(?1,?2,?3,?4,coalesce(?5,0))
             ON CONFLICT(storefront,song) DO UPDATE SET title=excluded.title,artist=excluded.artist,
             saved=coalesce(?5,catalog_songs.saved) RETURNING id,saved",
-            params![storefront, song, title, artist, saved],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+            )?
+            .query_row(params![storefront, song, title, artist, saved], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
         Ok(CatalogSong {
             id,
             source: source.clone(),
@@ -81,6 +100,19 @@ impl Library {
             artist: artist.to_owned(),
             saved,
         })
+    }
+    /// Record a whole playback selection in one transaction, including repeats.
+    pub fn remember_queue<'a>(
+        &self,
+        items: impl IntoIterator<Item = (SourceId, &'a str, &'a str)>,
+    ) -> Result<Vec<CatalogSong>> {
+        let tx = self.0.unchecked_transaction()?;
+        let records = items
+            .into_iter()
+            .map(|(source, title, artist)| self.remember_catalog_song(&source, title, artist, None))
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(records)
     }
     pub fn prune_catalog(&mut self, queued: &std::collections::HashSet<SourceId>) -> Result<()> {
         let entries = self.catalog_songs()?;
@@ -96,6 +128,29 @@ impl Library {
     }
 }
 #[test]
+fn queue_batch_rolls_back_invalid_rows_and_preserves_repeats() -> Result<()> {
+    let db = Library::open(std::path::Path::new(":memory:"))?;
+    let row = (
+        SourceId::YouTube {
+            video: "fixture-001".into(),
+        },
+        "Title",
+        "Artist",
+    );
+    assert!(
+        db.remember_queue([
+            row.clone(),
+            (SourceId::Local { content: 1 }, "Local", "Artist")
+        ])
+        .is_err()
+    );
+    assert!(db.catalog_songs()?.is_empty());
+    let queue = db.remember_queue([row.clone(), row])?;
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue[0].id, queue[1].id);
+    Ok(())
+}
+#[test]
 fn saved_and_queued_metadata_survive_independently() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join(DATABASE);
@@ -106,6 +161,15 @@ fn saved_and_queued_metadata_survive_independently() -> Result<()> {
     };
     let us = db.remember_catalog_song(&item("us"), "Title", "Artist", Some(true))?;
     let jp = db.remember_catalog_song(&item("jp"), "Other", "Artist", None)?;
+    let yt = SourceId::YouTube {
+        video: "fixture-001".into(),
+    };
+    let record = db.remember_catalog_song(&yt, "Title", "Artist", None)?;
+    assert_ne!(record.id, us.id);
+    assert!(
+        db.remember_catalog_song(&yt, "Title", "Artist", Some(true))
+            .is_err()
+    );
     assert_ne!(us.id, jp.id);
     assert_eq!(
         db.remember_catalog_song(&item("us"), "Title", "Artist", None)?,
@@ -117,6 +181,8 @@ fn saved_and_queued_metadata_survive_independently() -> Result<()> {
     );
     drop(db);
     let mut db = Library::open(&path)?;
+    db.prune_catalog(&[item("jp"), yt].into())?;
+    assert!(db.catalog_songs()?.contains(&record));
     db.prune_catalog(&[item("jp")].into())?;
     assert_eq!(db.catalog_songs()?.len(), 2);
     db.remember_catalog_song(&item("us"), "Title", "Artist", Some(false))?;

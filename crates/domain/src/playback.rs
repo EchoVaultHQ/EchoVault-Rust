@@ -12,6 +12,7 @@ id!(RecordingId, TrackId, QueueEntryId, AccountId, Generation);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SourceId {
     Local { content: u64 },
+    YouTube { video: String },
     Catalog { storefront: String, song: String },
     Library { account: AccountId, item: String },
 }
@@ -20,11 +21,31 @@ impl SourceId {
     pub fn provider(&self) -> Source {
         match self {
             Self::Local { .. } => Source::Local,
+            Self::YouTube { .. } => Source::YouTube,
             Self::Catalog { .. } | Self::Library { .. } => Source::AppleMusic,
         }
     }
 
+    pub fn label(&self) -> &'static str {
+        match self.provider() {
+            Source::Local => "Local",
+            Source::AppleMusic => "Apple Music",
+            Source::YouTube => "YouTube Music",
+        }
+    }
+
     pub fn check_scope(&self, account: &Account) -> Result<(), PlaybackError> {
+        if let Self::YouTube { video } = self {
+            return if video.len() == 11
+                && video
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            {
+                Ok(())
+            } else {
+                Err(PlaybackError::Unavailable)
+            };
+        }
         if self.provider() == Source::Local {
             return Ok(());
         }

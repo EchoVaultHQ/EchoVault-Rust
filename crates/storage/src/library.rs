@@ -68,6 +68,16 @@ fn store_tags(tx: &Connection, id: i64, tags: &serde_json::Value) -> Result<()> 
     Ok(())
 }
 
+/// Keep the edition id, play counts, likes and playlist references with
+/// the unchanged recording when one of its copies has been replaced.
+fn promote_copy(tx: &Connection, track: i64, copy: i64) -> Result<()> {
+    if tx.execute("UPDATE tracks SET (folder_id,file_path,file_size,file_mtime)=
+        (SELECT folder_id,file_path,file_size,file_mtime FROM track_locations WHERE id=?1 AND track_id=?2)
+        WHERE id=?2",params![copy,track])?!=1{return Err("track unavailable".into());}
+    tx.execute("DELETE FROM track_locations WHERE id=?", [copy])?;
+    Ok(())
+}
+
 impl Library {
     pub fn open(path: &Path) -> Result<Self> {
         let mut db = Connection::open(path)?;
@@ -261,6 +271,84 @@ impl Library {
     pub fn paths(&self, id: i64) -> Result<Vec<PathBuf>> {
         Ok(self.0.prepare_cached("SELECT file_path FROM tracks WHERE id=?1 UNION ALL SELECT file_path FROM track_locations WHERE track_id=?1")?.query_map([id],|r|Ok(PathBuf::from(r.get::<_,String>(0)?)))?.collect::<rusqlite::Result<_>>()?)
     }
+    /// Only explicitly imported roots are eligible for background discovery.
+    pub fn watch_root(&self, root: &Path) -> Result<()> {
+        if !root.is_absolute() {
+            return Err("absolute scan root required".into());
+        }
+        let mut roots = self.watched_roots()?;
+        if roots.iter().any(|old| root.starts_with(old)) {
+            return Ok(());
+        }
+        roots.retain(|old| !old.starts_with(root));
+        roots.push(root.to_owned());
+        self.0.execute("INSERT INTO preferences(key,value) VALUES('scan-roots:v1',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[serde_json::to_string(&roots)?])?;
+        Ok(())
+    }
+    pub fn watched_roots(&self) -> Result<Vec<PathBuf>> {
+        let data: Option<String> = self
+            .0
+            .query_row(
+                "SELECT value FROM preferences WHERE key='scan-roots:v1'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(data
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default())
+    }
+    pub fn known_files(&self) -> Result<std::collections::HashMap<PathBuf, (i64, i64)>> {
+        let mut q=self.0.prepare("SELECT file_path,file_size,file_mtime FROM tracks WHERE content_hash IS NOT NULL UNION ALL SELECT file_path,file_size,file_mtime FROM track_locations")?;
+        Ok(q.query_map([], |r| {
+            Ok((
+                PathBuf::from(r.get::<_, String>(0)?),
+                (
+                    r.get::<_, Option<i64>>(1)?.unwrap_or(-1),
+                    r.get::<_, Option<i64>>(2)?.unwrap_or(-1),
+                ),
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A moved recording may be discovered under a second path before the
+    /// previous name disappears. Only remove an absent primary with a survivor.
+    pub fn promote_survivors(&mut self, root: &Path) -> Result<bool> {
+        let copies = {
+            let mut query=self.0.prepare("SELECT t.id,t.file_path,l.id,l.file_path FROM tracks t JOIN track_locations l ON l.track_id=t.id ORDER BY t.id,l.id")?;
+            query
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        PathBuf::from(r.get::<_, String>(1)?),
+                        r.get::<_, i64>(2)?,
+                        PathBuf::from(r.get::<_, String>(3)?),
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut changed = false;
+        let mut promoted = None;
+        for (id, primary, copy, other) in copies {
+            if promoted == Some(id)
+                || !primary.starts_with(root)
+                || !other.starts_with(root)
+                || !matches!(primary.try_exists(), Ok(false))
+                || !other.is_file()
+            {
+                continue;
+            }
+            let tx = self.0.transaction()?;
+            promote_copy(&tx, id, copy)?;
+            tx.commit()?;
+            changed = true;
+            promoted = Some(id);
+        }
+        Ok(changed)
+    }
 
     /// Consume engine batches on the writer. Unseen rows are never discarded.
     pub fn ingest(
@@ -299,15 +387,50 @@ impl Library {
                     .prepare_cached("SELECT id FROM folders WHERE path=?")?
                     .query_row([dir], |r| r.get(0))?;
                 let existing:Option<(i64,Option<String>,bool)>=tx.prepare_cached("SELECT id,content_hash,0 FROM tracks WHERE file_path=?1 UNION ALL SELECT t.id,t.content_hash,1 FROM track_locations l JOIN tracks t ON t.id=l.track_id WHERE l.file_path=?1")?.query_row([path],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-                if let Some((id, previous, alternate)) = existing {
-                    if previous.is_some() && previous.as_deref() != hash {
-                        return Err("changed content requires reconciliation".into());
+                let mut existing = existing;
+                if let Some((id, Some(old), alternate)) = &existing
+                    && hash.is_some_and(|h| h != old)
+                {
+                    if *alternate {
+                        tx.execute("DELETE FROM track_locations WHERE file_path=?", [path])?;
+                        existing = None;
+                    } else if let Some(copy) = tx
+                        .prepare_cached(
+                            "SELECT id FROM track_locations WHERE track_id=? ORDER BY id LIMIT 1",
+                        )?
+                        .query_row([id], |r| r.get::<_, i64>(0))
+                        .optional()?
+                    {
+                        promote_copy(&tx, *id, copy)?;
+                        existing = None;
                     }
+                }
+                if let Some((id, previous, alternate)) = existing {
                     if alternate {
                         tx.execute(
                             "UPDATE track_locations SET file_size=?,file_mtime=? WHERE file_path=?",
                             params![size, stamp, path],
                         )?;
+                    } else if previous.is_some() && hash.is_some() && previous.as_deref() != hash {
+                        // Update the existing edition in place. Preserve the listener's
+                        // playlists, likes, history and queue occurrence references.
+                        let tags = &e["tags"];
+                        if !tags.is_object() {
+                            continue;
+                        }
+                        let collision=tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM tracks WHERE content_hash=? AND id!=? AND isEnhanced=0)")?
+                            .query_row(params![hash,id],|r|r.get::<_,bool>(0))?;
+                        if collision {
+                            return Err("content matches another edition; merge required".into());
+                        }
+                        let title = tags["title"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| file.file_name()?.to_str());
+                        tx.execute("UPDATE tracks SET folder_id=?,file_size=?,file_mtime=?,content_hash=?,title=?,album=?,artist=?,duration=?,cover=?,bitDepth=?,sampleRate=?,bitrate=?,loudness_lufs=NULL,track_gain_db=NULL,track_peak=NULL,album_gain_db=NULL,album_peak=NULL,loudness_scanned_at=NULL WHERE id=?",
+                            params![folder,size,stamp,hash,title,tags["album"].as_str().unwrap_or_default(),tags["artist"].as_str().filter(|s|!s.is_empty()).unwrap_or("Unknown Artist"),tags["duration"].as_f64().unwrap_or_default(),tags["cover"].as_str(),tags["bit_depth"].as_i64(),tags["sample_rate"].as_i64(),tags["bitrate"].as_i64(),id])?;
+                        tx.execute("DELETE FROM track_tags WHERE track=?", [id])?;
+                        store_tags(&tx, id, tags)?;
                     } else {
                         store_tags(&tx, id, &e["tags"])?;
                         tx.execute("UPDATE tracks SET file_size=?,file_mtime=?,content_hash=coalesce(content_hash,?) WHERE id=?",params![size,stamp,hash,id])?;

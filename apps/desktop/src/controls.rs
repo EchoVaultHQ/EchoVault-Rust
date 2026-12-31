@@ -235,8 +235,9 @@ impl Shell {
         self.act(Intent::Volume((v + delta).clamp(0, 10000) as u16), w);
     }
     pub fn step_time(&mut self, seconds: i64, w: &mut Window) {
-        if let Some(i) = self.player.current() {
-            let ms = (self.player.songs[i].duration * 1000.) as i64;
+        let duration = self.track_duration();
+        if duration > 0. {
+            let ms = (duration * 1000.) as i64;
             let snap = self.player.view.latest();
             let Some(session) = snap.session else {
                 return;
@@ -347,12 +348,28 @@ impl Shell {
             .line_height(px(14.))
             .flex_none()
     }
+    fn track_duration(&self) -> f64 {
+        self.player.current().map_or(self.yt_screen.duration, |i| {
+            self.player.songs[i].duration.max(0.)
+        })
+    }
+    pub fn remote_status(&self, source: &echovault_domain::SourceId) -> String {
+        let name = source.label();
+        match self.player.view.latest().phase {
+            Phase::Failed(_) => format!(
+                "{} · {}",
+                name,
+                self.tr("Playback unavailable", "再生できません")
+            ),
+            Phase::Resolving | Phase::Buffering => {
+                format!("{} · {}", name, self.tr("Loading…", "読み込み中…"))
+            }
+            _ => name.to_owned(),
+        }
+    }
     pub fn progress(&self, cx: &mut Context<Self>) -> Div {
         let snap = self.player.view.latest();
-        let duration = self
-            .player
-            .current()
-            .map_or(0., |i| self.player.songs[i].duration.max(0.));
+        let duration = self.track_duration();
         let secs = snap.position.elapsed.as_secs_f64();
         let at = self
             .controls
@@ -439,11 +456,11 @@ impl Shell {
                     cx,
                 ));
             }
-        } else if let Some(song) = self.player.current_apple() {
+        } else if let Some(song) = self.player.current_catalog() {
             info = info
                 .child(
                     self.button("apple-current", Intent::Panel(Panel::NowPlaying), cx)
-                        .child(self.apple_tile(&song.source, if small { 40. } else { 60. })),
+                        .child(self.catalog_tile(&song.source, if small { 40. } else { 60. })),
                 )
                 .child(
                     col()
@@ -455,11 +472,8 @@ impl Shell {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(song.title.clone()),
                         )
-                        .child(self.note(format!("{} · Apple Music", song.artist)))
-                        .child(
-                            self.note(self.tr("Playback unavailable", "再生できません"))
-                                .text_color(rgb(0xe5594a)),
-                        ),
+                        .child(self.note(song.artist.clone()))
+                        .child(self.note(self.remote_status(&song.source))),
                 );
         } else {
             info = info

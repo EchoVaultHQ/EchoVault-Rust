@@ -108,9 +108,15 @@ impl Shell {
                 self.editor.active = true;
             }
             self.request_search(false, cx);
+            if !self.editor.composing() {
+                self.search_youtube(cx);
+                self.search_apple(cx);
+            }
         } else if self.page == Page::Search && self.editor.text.is_empty() {
             self.query.clear();
             self.request_search(false, cx);
+            self.search_youtube(cx);
+            self.search_apple(cx);
         }
         w.notify_text_input_changed(&self.focus);
         cx.notify();
@@ -261,7 +267,14 @@ impl Shell {
             .take(6)
             .collect::<Vec<_>>();
         let apple = self.saved_apple_rows(&q, cx);
-        if self.matches.is_empty() && artists.is_empty() && playlists.is_empty() && apple.is_none()
+        let catalog = self.apple_results(cx);
+        let youtube = self.youtube_results(cx);
+        if self.matches.is_empty()
+            && artists.is_empty()
+            && playlists.is_empty()
+            && apple.is_none()
+            && catalog.is_none()
+            && youtube.is_none()
         {
             return div()
                 .size_full()
@@ -292,6 +305,7 @@ impl Shell {
             }
             body = body.child(rows);
         }
+        body = body.children(catalog).children(youtube);
         if !artists.is_empty() {
             body = body.child(self.heading(self.tr("Artists", "アーティスト"), 22.));
             let mut tiles = row().gap_4().flex_wrap().flex_none();
@@ -310,6 +324,34 @@ impl Shell {
                                 .child(self.cover(i, 120.)),
                         )
                         .child(self.player.songs[i].artist.clone()),
+                );
+            }
+            body = body.child(tiles);
+        }
+        let mut seen = std::collections::HashSet::new();
+        let albums = self
+            .matches
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let name = &self.player.songs[i].album;
+                !name.is_empty() && name.to_lowercase().contains(&q) && seen.insert(name)
+            })
+            .collect::<Vec<_>>();
+        if !albums.is_empty() {
+            body = body.child(self.heading(self.tr("Albums", "アルバム"), 22.));
+            let mut tiles = row().gap_4().flex_wrap().flex_none();
+            for i in albums {
+                let song = &self.player.songs[i];
+                tiles = tiles.child(
+                    self.button(("found-album", i), Intent::Go(Page::Album(i)), cx)
+                        .flex_col()
+                        .w(px(138.))
+                        .gap_2()
+                        .p_2()
+                        .child(self.cover(i, 120.))
+                        .child(div().w_full().truncate().child(song.album.clone()))
+                        .child(self.note(song.artist.clone())),
                 );
             }
             body = body.child(tiles);

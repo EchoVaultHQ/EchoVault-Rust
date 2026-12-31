@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod countries;
+pub mod youtube;
 use echovault_domain::*;
 use std::time::Duration;
 
@@ -49,6 +50,7 @@ pub trait Clock {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Buffering,
+    Paused,
     Playing(Quality),
     OutputChanged(Quality),
     Position(Duration),

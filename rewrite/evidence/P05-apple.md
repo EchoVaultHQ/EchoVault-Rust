@@ -1,8 +1,14 @@
 # P05 Apple adapter
 
-## Current status · Direct Apple web sign-in · 2026-12-30
+## Native library and catalog in the Windows test build
 
-[Windows package](P16-readiness.md) · [Listener instructions](../../README.md#connecting-your-account). **Sign in** now opens the same [Apple Music login](https://music.apple.com/login) entry used by the [pinned original](https://github.com/EchoVaultHQ/EchoVault/blob/a2beea9a243f8e840fed724469a6681c7b827156/src/backend/main/appleSignIn.js). This path requires no developer JWT, SDK configuration or OS credential reads. The previous route is separate under **Connect library** in the normal profile.
+[Source comparison](source-parity.md) and [package evidence](P16-readiness.md). **Connect library** needs an app developer token and the listener's MusicKit authorization. Once authorized, Rust fetches the storefront and pages of songs, albums, artists or playlists. **Sync all** continues paging the selected list in memory. Cancel, resume, section switching and sign-out are separate actions. Six previously loaded lists can be held until sign-out. The global search bar uses the account storefront and searches the Apple catalog for songs, albums, artists and playlists. The implementation follows the pinned appleClient.js search parameters. Explicitly saved catalog songs and queue entries use local SQLite.
+
+The disposable checks verified navigation, SDK loading, and synthetic response parsing. They did not establish that a real account can connect, sync or play. The private Apple web session is isolated from these API calls. Native protected playback, lossless, library edits, full artwork and visual matching remain open.
+
+## Direct Apple web sign-in · 2026-12-30
+
+[Windows package](P16-readiness.md) · [Listener instructions](../../README.md#connecting-your-account). **Web sign-in** opens the same [Apple Music login](https://music.apple.com/login) entry used by the [pinned original](https://github.com/EchoVaultHQ/EchoVault/blob/a2beea9a243f8e840fed724469a6681c7b827156/src/backend/main/appleSignIn.js). This path requires no developer JWT, SDK configuration or OS credential reads. The previous route is separate under **Connect library** in the normal profile.
 
 - `apps/desktop/src/apple_web.rs` uses a dedicated InPrivate WebView2 child. It allows Apple sign-in routes, including regional login redirects, and blocks downloads, popups and general browsing. There is no IPC handler, injected application script or session credential readback on the Apple page. The regional redirect check corrects an earlier allowlist that accepted only /login. The private child is retained in memory while hidden and dropped on Close session or exit. Closing does not revoke an Apple account grant.
 - `apps/desktop/src/apple.rs`, `apple/account.rs`, `settings.rs` and `main.rs` implement Back, Resume sign-in, Reload, Close session and a separate native authorization state. A completed navigation cannot mark the native account as connected. Use `--apple-login-preview` for the disposable listener test. `--apple-login-check` checks page navigation and controls without any account. `--apple-auth-check` checks only the independent MusicKit adapter.

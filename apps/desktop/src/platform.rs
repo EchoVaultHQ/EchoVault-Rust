@@ -142,7 +142,7 @@ impl Desktop {
         self.last = Some(key);
         if changed {
             let current = shell.player.current().map(|i| &shell.player.songs[i]);
-            let apple = shell.player.current_apple();
+            let apple = shell.player.current_catalog();
             #[cfg(windows)]
             if let Some(tray) = &self.tray {
                 let _ = tray.set_tooltip(Some(

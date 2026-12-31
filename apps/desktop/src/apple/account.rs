@@ -1,5 +1,6 @@
 //! Native account library. Only the Apple-authorized grant is handed to this service.
 //! Fixture mode never opens the Windows credential store.
+mod catalog;
 use super::*;
 use echovault_apple_music::library::{
     Credentials, Cursor, Failure as ApiError, Item as Resource, List, Section, Session,
@@ -9,12 +10,24 @@ use echovault_apple_music::library::{
 pub(super) struct Library {
     pub(super) shown: bool,
     session: Option<Session>,
+    search: catalog::Search,
+    shelves: Vec<Loaded>,
+    title: Option<String>,
     list: Option<List>,
     items: Vec<Resource>,
+    visible: usize,
+    syncing: bool,
     next: Option<Cursor>,
     error: Option<Issue>,
     epoch: u64,
     job: Option<Task<()>>,
+}
+struct Loaded {
+    list: List,
+    title: Option<String>,
+    items: Vec<Resource>,
+    visible: usize,
+    next: Option<Cursor>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Issue {
@@ -73,6 +86,7 @@ fn developer() -> Result<String, Issue> {
 }
 impl Library {
     fn cancel(&mut self) {
+        self.syncing = false;
         self.epoch += 1;
         self.job.take();
     }
@@ -81,8 +95,45 @@ impl Library {
         self.items.clear();
         self.next = None;
         self.session = None;
+        self.title = None;
+        self.shelves.clear();
+        self.search = Default::default();
         self.list = None;
         self.error = None;
+    }
+    fn select(&mut self, list: List, title: Option<String>) -> bool {
+        self.cancel();
+        self.error = None;
+        if let Some(old) = self.list.take()
+            && old != list
+            && !self.items.is_empty()
+        {
+            self.shelves.push(Loaded {
+                list: old,
+                title: self.title.take(),
+                items: std::mem::take(&mut self.items),
+                visible: self.visible,
+                next: self.next.take(),
+            });
+            if self.shelves.len() > 6 {
+                self.shelves.remove(0);
+            }
+        }
+        if let Some(i) = self.shelves.iter().position(|entry| entry.list == list) {
+            let loaded = self.shelves.remove(i);
+            self.items = loaded.items;
+            self.next = loaded.next;
+            self.visible = loaded.visible;
+            self.title = loaded.title;
+            self.list = Some(list);
+            return false;
+        }
+        self.items.clear();
+        self.visible = 50;
+        self.next = Some(list.first());
+        self.list = Some(list);
+        self.title = title;
+        true
     }
     fn failed(&mut self, err: ApiError) {
         self.error = Some(match err {
@@ -101,6 +152,17 @@ impl Library {
     }
 }
 impl Shell {
+    pub fn apple_connection_label(&self) -> &'static str {
+        let library = &self.apple.library;
+        if library.session.is_some() {
+            self.tr("Connected", "接続済み")
+        } else if library.job.is_some() {
+            self.tr("Connecting…", "接続中…")
+        } else {
+            self.tr("Not connected", "未接続")
+        }
+    }
+
     fn disconnect(&mut self, cx: &mut Context<Self>) {
         self.apple.web = None;
         self.apple.parked = None;
@@ -203,12 +265,13 @@ impl Shell {
     }
 
     fn open_shelf(&mut self, list: List, cx: &mut Context<Self>) {
-        let state = &mut self.apple.library;
-        state.cancel();
-        state.items.clear();
-        state.next = Some(list.first());
-        state.list = Some(list);
-        self.load_more(cx);
+        self.open_apple_list(list, None, cx);
+    }
+    fn open_apple_list(&mut self, list: List, title: Option<String>, cx: &mut Context<Self>) {
+        if self.apple.library.select(list, title) {
+            self.load_more(cx);
+        }
+        cx.notify();
     }
     fn load_more(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.apple.library;
@@ -222,31 +285,53 @@ impl Shell {
         let epoch = state.epoch;
         state.error = None;
         state.job = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { session.fetch(&cursor) })
-                .await;
-            apple_web::wait_for_window(cx).await;
-            let _ = this.update(cx, |s, cx| {
-                let state = &mut s.apple.library;
-                if state.epoch != epoch {
-                    return;
-                }
-                state.job.take();
-                match result {
-                    Ok(page) => {
-                        state.items.extend(page.items);
-                        state.next = page.next;
+            let mut next = Some(cursor);
+            while let Some(cursor) = next.take() {
+                let client = session.clone();
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { client.fetch(&cursor) })
+                    .await;
+                apple_web::wait_for_window(cx).await;
+                let _ = this.update(cx, |s, cx| {
+                    let state = &mut s.apple.library;
+                    if state.epoch != epoch {
+                        return;
                     }
-                    Err(problem) => {
-                        state.failed(problem);
-                        if problem == ApiError::Authorization && remember(None).is_err() {
-                            state.error = Some(Issue::Storage);
+                    match result {
+                        Ok(page) => {
+                            state.items.extend(page.items);
+                            state.next = page.next;
+                            if state.syncing && state.items.len() < 100_000 {
+                                next = state.next.clone();
+                            }
+                        }
+                        Err(problem) => {
+                            state.failed(problem);
+                            if problem == ApiError::Authorization && remember(None).is_err() {
+                                state.error = Some(Issue::Storage);
+                            }
                         }
                     }
+                    if next.is_none() {
+                        state.syncing = false;
+                        state.job.take();
+                    }
+                    cx.notify();
+                });
+                if next.is_some() {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(125))
+                        .await;
+                    apple_web::wait_for_window(cx).await;
+                    if !this
+                        .update(cx, |s, _| s.apple.library.epoch == epoch)
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
                 }
-                cx.notify();
-            });
+            }
         }));
         cx.notify();
     }
@@ -261,28 +346,44 @@ impl Shell {
         } else if self.apple.parked.is_some() {
             self.tr("Resume sign-in", "サインインに戻る")
         } else {
-            self.tr("Sign in", "サインイン")
+            self.tr("Web sign-in", "Web サインイン")
         };
-        row().child(
-            row()
-                .id("apple-signin")
-                .cursor_pointer()
-                .px_3()
-                .py_2()
-                .rounded_full()
-                .bg(self.color(2))
-                .child(label)
-                .on_click(cx.listener(move |s, _, w, cx| {
-                    if pending {
-                        s.apple.library.reset();
-                        cx.notify();
-                    } else if connected {
-                        s.disconnect(cx);
-                    } else {
-                        s.start_web_login(w, cx);
-                    }
-                })),
-        )
+        row()
+            .gap_2()
+            .when(!connected && !pending && !self.player.fixture, |buttons| {
+                buttons.child(
+                    row()
+                        .id("apple-library-connect")
+                        .cursor_pointer()
+                        .px_3()
+                        .py_2()
+                        .rounded_full()
+                        .bg(self.color(4))
+                        .text_color(self.color(0))
+                        .child(self.tr("Connect library", "ライブラリに接続"))
+                        .on_click(cx.listener(|s, _, w, cx| s.start_account(w, cx))),
+                )
+            })
+            .child(
+                row()
+                    .id("apple-signin")
+                    .cursor_pointer()
+                    .px_3()
+                    .py_2()
+                    .rounded_full()
+                    .bg(self.color(2))
+                    .child(label)
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        if pending {
+                            s.apple.library.reset();
+                            cx.notify();
+                        } else if connected {
+                            s.disconnect(cx);
+                        } else {
+                            s.start_web_login(w, cx);
+                        }
+                    })),
+            )
     }
 
     pub(super) fn account_page(&self, cx: &mut Context<Self>) -> Div {
@@ -321,21 +422,6 @@ impl Shell {
                 "Web sign-in stays with Apple. Native library access needs separate MusicKit authorization.",
                 "Web サインインとは別にライブラリへのアクセスには MusicKit 認証が必要です。"
             )));
-            if !self.player.fixture {
-                page = page.child(
-                    row().child(
-                        row()
-                            .id("apple-library-connect")
-                            .cursor_pointer()
-                            .px_3()
-                            .py_2()
-                            .rounded_full()
-                            .bg(self.color(2))
-                            .child(self.tr("Connect library", "ライブラリに接続"))
-                            .on_click(cx.listener(|s, _, w, cx| s.start_account(w, cx))),
-                    ),
-                );
-            }
         }
         if let Some(error) = state.error {
             let text=match error{
@@ -387,6 +473,33 @@ impl Shell {
                     .on_click(cx.listener(move |s, _, _, cx| s.open_shelf(List::new(section), cx))),
             );
         }
+        let syncing = state.syncing;
+        if syncing || (state.next.is_some() && state.job.is_none()) {
+            bar = bar.child(
+                row()
+                    .id("sync-library-section")
+                    .cursor_pointer()
+                    .px_3()
+                    .py_2()
+                    .rounded_full()
+                    .bg(self.color(2))
+                    .child(if syncing {
+                        self.tr("Cancel sync", "同期をキャンセル")
+                    } else {
+                        self.tr("Sync all", "すべて同期")
+                    })
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if s.apple.library.syncing {
+                            s.apple.library.cancel();
+                        } else {
+                            s.apple.library.syncing = true;
+                            s.load_more(cx);
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        bar = bar.child(self.note(format!("{} {}", state.items.len(), self.tr("items", "件"))));
         page = page.child(bar).child(self.note(format!(
             "{}  ·  {}",
             session.market.to_uppercase(),
@@ -395,7 +508,11 @@ impl Shell {
                 "ライブラリのみ。保護された音源の再生は未対応です。"
             )
         )));
-        for (n, item) in state.items.iter().enumerate() {
+        if let Some(title) = &state.title {
+            page = page.child(self.heading(title.clone(), 28.));
+        }
+        let first = state.visible.saturating_sub(50);
+        for (n, item) in state.items.iter().enumerate().skip(first).take(50) {
             let meta = [item.artist.as_str(), item.album.as_str()]
                 .into_iter()
                 .filter(|s| !s.is_empty())
@@ -409,10 +526,13 @@ impl Shell {
                     .child(self.note(meta)),
             );
             if let Some(list) = state.list.as_ref().and_then(|l| l.tracks(item)) {
-                line = line
-                    .cursor_pointer()
-                    .child("›")
-                    .on_click(cx.listener(move |s, _, _, cx| s.open_shelf(list.clone(), cx)));
+                let title = item.name.clone();
+                line =
+                    line.cursor_pointer()
+                        .child("›")
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.open_apple_list(list.clone(), Some(title.clone()), cx)
+                        }));
             } else if let Some(id) = &item.catalog_id {
                 let song = CatalogSong {
                     id: 0,
@@ -428,7 +548,33 @@ impl Shell {
             }
             page = page.child(line);
         }
-        if state.job.is_some() {
+        if first > 0 {
+            page = page.child(
+                row()
+                    .id("library-prev")
+                    .cursor_pointer()
+                    .py_2()
+                    .child(self.tr("Previous page", "前のページ"))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.apple.library.visible =
+                            s.apple.library.visible.saturating_sub(50).max(50);
+                        cx.notify();
+                    })),
+            );
+        }
+        if state.items.len() > state.visible {
+            page = page.child(
+                row()
+                    .id("library-next")
+                    .cursor_pointer()
+                    .py_2()
+                    .child(self.tr("Next page", "次のページ"))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.apple.library.visible += 50;
+                        cx.notify();
+                    })),
+            );
+        } else if state.job.is_some() {
             page = page.child(self.note(self.tr("Loading library…", "読み込み中…")));
         } else if state.next.is_some() {
             page = page.child(
@@ -472,6 +618,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn switching_shelves_restores_offset_and_signout_discards_cache() {
+        let songs = List::new(Section::Songs);
+        let mut state = Library::default();
+        state.shelves.push(super::Loaded {
+            list: songs.clone(),
+            title: None,
+            items: vec![],
+            visible: 150,
+            next: Some(songs.first()),
+        });
+        assert!(!state.select(songs.clone(), None));
+        assert_eq!(state.visible, 150);
+        assert_eq!(state.next, Some(songs.first()));
+        assert!(state.select(songs, None));
+        assert_eq!(state.visible, 50);
+        state.shelves.push(super::Loaded {
+            list: List::new(Section::Artists),
+            title: None,
+            items: vec![],
+            visible: 50,
+            next: None,
+        });
+        state.reset();
+        assert!(state.shelves.is_empty());
+    }
     #[test]
     fn transient_failure_preserves_retry_cursor_until_canceled() {
         let cursor = List::new(Section::Playlists).first();
